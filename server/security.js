@@ -3,7 +3,6 @@ const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
 const net = require('net');
 const config = require('./config');
-const { safeEqual } = require('./crypto');
 
 /* ---------- security headers ---------- */
 const headers = [
@@ -16,7 +15,7 @@ const headers = [
         workerSrc: ["'self'"],
         styleSrc: ["'self'"],
         imgSrc: ["'self'", 'data:', 'blob:'],
-        connectSrc: ["'self'"],
+        connectSrc: ["'self'", config.supabaseUrl], // sign-in talks to Supabase directly
         fontSrc: ["'self'"],
         mediaSrc: ["'self'", 'blob:'],
         manifestSrc: ["'self'"],
@@ -62,16 +61,6 @@ function requireJson(req, res, next) {
   next();
 }
 
-/* ---------- CSRF token (per session, sent in a header) ---------- */
-function csrf(req, res, next) {
-  if (!UNSAFE.has(req.method)) return next();
-  const token = req.get('x-csrf-token');
-  if (!req.session || !token || !safeEqual(token, req.session.csrf_token)) {
-    return res.status(403).json({ error: 'Invalid or missing CSRF token. Reload the page and try again.' });
-  }
-  next();
-}
-
 /* ---------- rate limits ---------- */
 // Group IPv6 addresses by /64 so one client can't dodge limits by rotating addresses.
 function clientKey(req) {
@@ -103,14 +92,11 @@ function limiter({ windowMs, limit, message, key, ...extra }) {
 const limits = {
   // every API call, per client
   api: limiter({ windowMs: 15 * 60 * 1000, limit: 900 }),
-  // failed logins and password checks, per client (accounts are also locked after repeated failures)
-  auth: limiter({ windowMs: 15 * 60 * 1000, limit: 20, skipSuccessfulRequests: true, message: 'Too many sign-in attempts. Try again in 15 minutes.' }),
-  // sign-up attempts of any outcome, per client (limits username probing)
-  registerAttempts: limiter({ windowMs: 60 * 60 * 1000, limit: 30, message: 'Too many sign-up attempts. Try again later.' }),
-  // accounts actually created, per client
-  register: limiter({ windowMs: 60 * 60 * 1000, limit: 5, skipFailedRequests: true, message: 'Too many accounts created from this network. Try again later.' }),
+  // sign-up pre-checks, per client (limits probing for invited emails and usernames).
+  // Sign-in, sign-up and password resets themselves are rate limited by Supabase.
+  signupCheck: limiter({ windowMs: 60 * 60 * 1000, limit: 30, message: 'Too many sign-up attempts. Try again later.' }),
   // changes to saved codes, per signed-in user
   writes: limiter({ windowMs: 60 * 1000, limit: 60, key: req => (req.user ? 'u:' + req.user.id : clientKey(req)), message: 'Too many changes at once. Wait a minute and try again.' }),
 };
 
-module.exports = { headers, sameOrigin, requireJson, csrf, limits, clientKey };
+module.exports = { headers, sameOrigin, requireJson, limits, clientKey };

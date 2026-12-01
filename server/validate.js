@@ -4,30 +4,12 @@ const { z } = require('zod');
 // Control characters, zero-width and bidi-override characters (used for spoofing) are stripped from free text.
 const UNSAFE_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g;
 
-const username = z.string()
-  .trim()
-  .min(3, 'Username must be at least 3 characters')
-  .max(32, 'Username must be at most 32 characters')
-  .regex(/^[a-zA-Z0-9_.-]+$/, 'Username can only use letters, numbers, dot, dash and underscore')
-  .transform(s => s.toLowerCase());
-
-const COMMON_PASSWORDS = new Set([
-  'password', 'password1', 'password12', 'password123', 'password1234', 'passw0rd', 'p@ssw0rd', 'p@ssword',
-  '1234567890', '12345678910', '0123456789', '1111111111', '0000000000', '123123123123', '1q2w3e4r5t',
-  'qwertyuiop', 'qwerty1234', 'qwerty12345', 'qwerty123456', 'asdfghjkl1', 'zxcvbnm123', 'iloveyou12',
-  'letmein123', 'welcome123', 'admin12345', 'administrator', 'abc1234567', 'abcdefghij', 'football12',
-  'baseball12', 'superman12', 'dragon1234', 'monkey1234', 'sunshine12', 'princess12', 'trustno1234',
-  'changeme123', 'packscanner', 'packscanner1', 'packscanner123',
-]);
-
-const newPassword = z.string()
-  .min(10, 'Password must be at least 10 characters')
-  .max(128, 'Password must be at most 128 characters')
-  .refine(p => !COMMON_PASSWORDS.has(p.toLowerCase()), 'That password is too common. Choose another one.')
-  .refine(p => new Set(p).size >= 4, 'Password needs more variety');
-
-// Login only checks shape, so the rules above aren't revealed to someone guessing.
-const anyPassword = z.string().min(1, 'Enter your password').max(128, 'Password is too long');
+// Same rules as Flashtastic's sign-up (lib/validation.ts), since both apps share one account.
+const email = z.string().trim().toLowerCase().max(254, 'Email is too long').pipe(z.email('Enter a valid email address'));
+const RESERVED = new Set(['admin', 'administrator', 'root', 'system', 'support', 'help', 'flashtastic', 'moderator', 'api', 'null', 'undefined', 'me', 'settings']);
+const username = z.string().trim().toLowerCase()
+  .regex(/^[a-z0-9_]{3,24}$/, '3–24 characters: letters, numbers and _')
+  .refine(u => !RESERVED.has(u), 'That username is reserved');
 
 const code = z.string()
   .trim()
@@ -42,6 +24,11 @@ const note = z.string()
   .transform(s => s.replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim())
   .pipe(z.string().max(80, 'Note must be at most 80 characters'));
 
+const collection = z.string()
+  .max(100, 'Collection name is too long')
+  .transform(s => s.replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim())
+  .pipe(z.string().max(40, 'Collection name must be at most 40 characters'));
+
 const createdAt = z.number().int()
   .refine(t => t >= Date.UTC(2020, 0, 1) && t <= Date.now() + 24 * 3600 * 1000, 'Invalid date');
 
@@ -50,19 +37,16 @@ const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f
 const codeItem = z.strictObject({
   code,
   note: note.optional(),
+  collection: collection.optional(),
   used: z.boolean().optional(),
   createdAt: createdAt.optional(),
 });
 
 const schemas = {
-  register: z.strictObject({ username, password: newPassword })
-    .refine(d => !d.password.toLowerCase().includes(d.username), { message: 'Password must not contain your username', path: ['password'] }),
-  login: z.strictObject({ username: z.string().trim().min(1, 'Enter your username').max(64).transform(s => s.toLowerCase()), password: anyPassword }),
-  changePassword: z.strictObject({ currentPassword: anyPassword, newPassword }),
-  deleteAccount: z.strictObject({ password: anyPassword }),
+  signupCheck: z.strictObject({ email, username }),
   createCode: codeItem,
-  updateCode: z.strictObject({ used: z.boolean().optional(), note: note.optional() })
-    .refine(d => d.used !== undefined || d.note !== undefined, 'Nothing to update'),
+  updateCode: z.strictObject({ used: z.boolean().optional(), note: note.optional(), collection: collection.optional() })
+    .refine(d => d.used !== undefined || d.note !== undefined || d.collection !== undefined, 'Nothing to update'),
   importCodes: z.strictObject({ codes: z.array(codeItem).min(1, 'Nothing to import').max(1000, 'Import at most 1000 codes at a time') }),
   idParam: z.strictObject({ id }),
 };

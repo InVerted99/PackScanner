@@ -5,17 +5,18 @@ const config = require('../config');
 const { q } = require('../db');
 const { encrypt, decrypt, codeFingerprint } = require('../crypto');
 const { schemas, validate } = require('../validate');
-const { limits, csrf } = require('../security');
-const { requireAuth, requirePasswordChanged } = require('../sessions');
+const { limits } = require('../security');
+const { requireUser } = require('../auth');
 
 const router = express.Router();
-router.use(requireAuth, requirePasswordChanged, csrf);
+router.use(requireUser);
 
 function toJson(row, userId) {
   return {
     id: row.id,
     code: decrypt(row.code_enc, userId),
     note: row.note_enc ? decrypt(row.note_enc, userId) : '',
+    collection: row.collection_enc ? decrypt(row.collection_enc, userId) : '',
     used: !!row.used,
     createdAt: Number(row.created_at),
   };
@@ -28,6 +29,7 @@ function rowFor(userId, item) {
     fingerprint: codeFingerprint(userId, item.code),
     codeEnc: encrypt(item.code, userId),
     noteEnc: item.note ? encrypt(item.note, userId) : null,
+    collectionEnc: item.collection ? encrypt(item.collection, userId) : null,
     used: item.used ? 1 : 0,
     createdAt: item.createdAt || Date.now(),
   };
@@ -64,9 +66,15 @@ router.patch('/:id', limits.writes, validate(schemas.idParam, 'params'), validat
   const row = await q.codeById(id, userId);
   if (!row) return res.status(404).json({ error: 'Code not found' });
   const used = req.body.used !== undefined ? (req.body.used ? 1 : 0) : Number(row.used);
-  const noteEnc = req.body.note !== undefined ? (req.body.note ? encrypt(req.body.note, userId) : null) : (row.note_enc ? Buffer.from(row.note_enc) : null);
-  await q.updateCode(id, userId, used, noteEnc);
+  // A field left out keeps its stored value; an empty string clears it.
+  const field = (value, stored) => value !== undefined ? (value ? encrypt(value, userId) : null) : (stored ? Buffer.from(stored) : null);
+  await q.updateCode(id, userId, used, field(req.body.note, row.note_enc), field(req.body.collection, row.collection_enc));
   res.json({ code: toJson(await q.codeById(id, userId), userId) });
+});
+
+// "Delete all my PackScanner data". The account itself is shared with Flashtastic and is deleted there.
+router.delete('/', limits.writes, async (req, res) => {
+  res.json({ deleted: await q.deleteAllCodes(req.user.id) });
 });
 
 router.delete('/:id', limits.writes, validate(schemas.idParam, 'params'), async (req, res) => {

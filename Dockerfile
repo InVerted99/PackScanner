@@ -1,6 +1,6 @@
 FROM node:22-bookworm-slim
 
-# Needs DATABASE_URL (a PostgreSQL connection string, e.g. from Neon) at runtime.
+# Needs the settings in the README (SUPABASE_URL, SUPABASE_ANON_KEY, DATABASE_URL, DATABASE_CA_CERT, ...) at runtime.
 ENV NODE_ENV=production \
     PORT=3000
 

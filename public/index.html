@@ -14,6 +14,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/styles.css">
 <script src="/vendor/tesseract/tesseract.min.js" defer></script>
+<script src="/vendor/supabase/supabase.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body class="booting">
@@ -35,7 +36,7 @@
   <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
   <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></symbol>
-  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
 </svg>
 
@@ -48,22 +49,37 @@
       <button type="button" data-auth="login" class="active" role="tab">Sign in</button>
       <button type="button" data-auth="register" role="tab">Create account</button>
     </div>
+    <p class="auth-note" id="authNote" role="status" hidden></p>
     <form id="authForm" novalidate>
-      <label class="field" for="authUser">Username</label>
-      <input class="text-input" id="authUser" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" required>
-      <p class="field-err" data-err="username"></p>
-      <label class="field" for="authPass">Password</label>
-      <div class="pw-wrap">
-        <input class="text-input" id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" required>
-        <button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+      <h2 class="auth-title" data-modes="forgot reset" id="authTitle"></h2>
+      <div data-modes="login register forgot">
+        <label class="field" for="authEmail">Email</label>
+        <input class="text-input" id="authEmail" type="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" required>
+        <p class="field-err" data-err="email"></p>
       </div>
-      <p class="field-err" data-err="password"></p>
-      <div class="pw-meter" id="pwMeter" hidden><span id="pwBar"></span></div>
-      <p class="hint" id="pwHint" hidden>At least 10 characters. A short phrase is easy to remember and hard to guess.</p>
+      <div data-modes="register">
+        <label class="field" for="authUser">Username</label>
+        <input class="text-input" id="authUser" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="24" required>
+        <p class="field-err" data-err="username"></p>
+        <label class="field" for="authName">Display name</label>
+        <input class="text-input" id="authName" autocomplete="nickname" maxlength="50" required>
+        <p class="field-err" data-err="displayName"></p>
+      </div>
+      <div data-modes="login register reset">
+        <label class="field" for="authPass" id="authPassLabel">Password</label>
+        <div class="pw-wrap">
+          <input class="text-input" id="authPass" type="password" autocomplete="current-password" maxlength="200" required>
+          <button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+        </div>
+        <p class="field-err" data-err="password"></p>
+        <div class="pw-meter" id="pwMeter" hidden><span id="pwBar"></span></div>
+        <p class="hint" id="pwHint" hidden>At least 10 characters, with upper and lower case letters and a number.</p>
+      </div>
       <p class="form-err" id="authErr" role="alert"></p>
       <button class="btn primary block" id="authSubmit" type="submit">Sign in</button>
+      <button type="button" class="link-btn" data-modes="login" data-auth-go="forgot">Forgot password?</button>
+      <button type="button" class="link-btn" data-modes="forgot" data-auth-go="login">Back to sign in</button>
     </form>
-    <p class="auth-foot"><svg><use href="#i-lock"/></svg>Your codes are encrypted and only visible to you.</p>
   </div>
 </main>
 
@@ -76,7 +92,7 @@
     <div class="top-right">
       <div class="top-tabs" role="tablist">
         <button data-tab="scan" class="active"><svg><use href="#i-scan"/></svg>Scan</button>
-        <button data-tab="vault"><svg><use href="#i-box"/></svg>Saved <span class="badge" data-count></span></button>
+        <button data-tab="vault"><svg><use href="#i-box"/></svg>Saved<span class="badge" data-count></span></button>
       </div>
       <button class="account-btn" id="accountBtn" aria-label="Account"><svg><use href="#i-user"/></svg><span id="accountName"></span></button>
     </div>
@@ -154,8 +170,9 @@
     </div>
     <div class="search">
       <svg><use href="#i-search"/></svg>
-      <input id="searchInput" type="search" placeholder="Search codes or notes" autocomplete="off">
+      <input id="searchInput" type="search" placeholder="Search codes, notes or collections" autocomplete="off">
     </div>
+    <div class="filters" id="collections" aria-label="Collections" hidden></div>
     <div class="filters" id="filters">
       <button data-filter="all" class="active">All</button>
       <button data-filter="unused">Unused</button>
@@ -178,30 +195,30 @@
   <div class="grab"></div>
   <h2 id="accTitle">Account</h2>
   <p class="lead">Signed in as <b id="accUser"></b></p>
-  <p class="form-err" id="mustChangeMsg" role="alert" hidden>You signed in with a temporary password. Choose your own to continue.</p>
   <button class="btn block" id="logoutBtn"><svg><use href="#i-logout"/></svg>Sign out</button>
+  <button class="btn ghost block" id="logoutAllBtn">Sign out everywhere</button>
   <details class="acc-section">
     <summary>Change password</summary>
     <form id="pwForm" novalidate>
       <label class="field" for="curPass">Current password</label>
-      <input class="text-input" id="curPass" type="password" autocomplete="current-password" maxlength="128" required>
+      <input class="text-input" id="curPass" type="password" autocomplete="current-password" maxlength="200" required>
       <p class="field-err" data-err="currentPassword"></p>
       <label class="field" for="newPass">New password</label>
-      <input class="text-input" id="newPass" type="password" autocomplete="new-password" maxlength="128" required>
+      <input class="text-input" id="newPass" type="password" autocomplete="new-password" maxlength="200" required>
       <p class="field-err" data-err="newPassword"></p>
-      <p class="hint">At least 10 characters. Your other devices will be signed out.</p>
+      <p class="hint">At least 10 characters, with upper and lower case letters and a number. This also changes your Flashtastic password, and signs out your other devices.</p>
       <p class="form-err" id="pwErr" role="alert"></p>
       <button class="btn primary block" type="submit">Update password</button>
     </form>
   </details>
   <details class="acc-section danger">
-    <summary>Delete account</summary>
+    <summary>Delete my PackScanner data</summary>
     <form id="delForm" novalidate>
-      <p class="hint">This permanently deletes your account and every saved code. Export a backup first if you want to keep them.</p>
+      <p class="hint">This permanently deletes every code you saved in PackScanner. Your account and Flashtastic decks stay; delete the account itself in Flashtastic. Export a backup first if you want to keep your codes.</p>
       <label class="field" for="delPass">Password</label>
-      <input class="text-input" id="delPass" type="password" autocomplete="current-password" maxlength="128" required>
+      <input class="text-input" id="delPass" type="password" autocomplete="current-password" maxlength="200" required>
       <p class="form-err" id="delErr" role="alert"></p>
-      <button class="btn danger block" type="submit">Delete my account</button>
+      <button class="btn danger block" type="submit">Delete all my codes</button>
     </form>
   </details>
 </div>
@@ -218,12 +235,30 @@
   <p class="help" id="help"></p>
   <label class="field" for="noteInput">Note (optional)</label>
   <input class="note-input" id="noteInput" placeholder="e.g. Red pack, Saturday" autocomplete="off">
+  <label class="field" for="collectionInput">Collection (optional)</label>
+  <input class="note-input" id="collectionInput" list="collectionList" maxlength="40" placeholder="e.g. Birthday packs" autocomplete="off">
+  <datalist id="collectionList"></datalist>
   <div class="sheet-actions">
     <button class="btn" id="copyBtn"><svg><use href="#i-copy"/></svg>Copy</button>
     <button class="btn primary" id="saveBtn"><svg><use href="#i-box"/></svg>Save</button>
     <button class="btn ghost full" id="againBtn"><svg><use href="#i-scan"/></svg>Scan another</button>
   </div>
 </div>
+
+<!-- move a code to a collection -->
+<dialog class="move" id="moveDialog" aria-labelledby="moveTitle">
+  <form method="dialog" id="moveForm">
+    <h1 id="moveTitle">Move to collection</h1>
+    <p class="lead" id="moveLead"></p>
+    <label class="field" for="moveInput">New collection</label>
+    <div class="move-new">
+      <input class="note-input" id="moveInput" maxlength="40" placeholder="Name" autocomplete="off" autofocus>
+      <button class="btn primary" id="moveNewBtn">Move</button>
+    </div>
+    <div class="filters move-pick" id="movePick"></div>
+    <button class="btn ghost block" value="cancel">Cancel</button>
+  </form>
+</dialog>
 
 <!-- crop modal for uploaded photos -->
 <div class="crop" id="crop">
