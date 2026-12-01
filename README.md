@@ -37,56 +37,63 @@ Run the tests with `npm test`. They don't need Supabase or Docker: they use PGli
 
 ## Put it online
 
-PackScanner runs on **Render** (free web service). Accounts and codes live in **Flashtastic's Supabase project**, so set that up first (see Flashtastic's README; it deploys to Vercel).
+PackScanner runs on **Vercel** (free Hobby plan), next to Flashtastic. Accounts and codes live in **Flashtastic's Supabase project**, so set that up first (see Flashtastic's README).
 
-On Render's free plan, the app **goes to sleep after about 15 minutes without visits**, and the first visit after that takes 30–60 seconds. A free uptime monitor (for example UptimeRobot) that requests `https://your-address/api/health` every 10 minutes keeps it awake. The health check doesn't touch the database.
+How it runs on Vercel (`vercel.json`):
+- Static files in `public/` (the scripts, styles and the 11 MB OCR engine) are served by Vercel's CDN.
+- The page (`views/index.html`) and the API (`/api/*`) run as one serverless function (`api/index.js`, the Express app), so the page always gets the strict security headers.
+- The function runs in Sydney (`syd1`), next to the Supabase database (`ap-southeast-2`).
+- Rate-limit counts are kept in the database (`packscanner.rate_limits`), so they're shared by every function instance.
+
+Vercel doesn't sleep like Render's free plan, so no uptime ping is needed. The Hobby plan is for non-commercial use.
 
 ### Step 1: Prepare the Supabase project
 In the Supabase dashboard of Flashtastic's project:
-1. **SQL Editor:** paste and run `db/packscanner.sql`. (It's safe to run again; do that after updating PackScanner too, since new versions can add columns.) Then give the server's role a strong password (use a password generator) and run:
+1. **SQL Editor:** paste and run `db/packscanner.sql`. (It's safe to run again; do that after updating PackScanner too, since new versions can add tables or columns.) Then give the server's role a strong password (use a password generator) and run:
    ```sql
    alter role packscanner_app login password 'paste-a-long-random-password';
    ```
-2. **Authentication → URL Configuration → Redirect URLs:** add `https://packscanner.onrender.com/**` (your Render address), so confirmation and reset emails can come back to PackScanner.
+2. **Authentication → URL Configuration → Redirect URLs:** add `https://packscanner.vercel.app/**` (your Vercel address), so confirmation and reset emails can come back to PackScanner.
 3. **Authentication → Emails → SMTP Settings:** turn on custom SMTP with Resend (`smtp.resend.com`, port 465, user `resend`, password = a Resend API key) and a sender on your domain, e.g. `no-reply@yourdomain.com`. Supabase's built-in sender only allows a few emails per hour. Verify the domain in Resend first.
 4. **Project Settings → Database → SSL Configuration:** download the CA certificate. The server uses it to verify it's really talking to Supabase.
-5. **Connect** (top of the dashboard): copy the **Session pooler** connection string, and change the user from `postgres.<project-ref>` to `packscanner_app.<project-ref>` and the password to the one from part 1. This is your `DATABASE_URL`. Treat it like a password.
+5. **Connect** (top of the dashboard): copy the **Transaction pooler** connection string (port 6543, made for serverless), and change the user from `postgres.<project-ref>` to `packscanner_app.<project-ref>` and the password to the one from part 1. This is your `DATABASE_URL`. Treat it like a password.
 
 Also confirm that Supabase Auth's password rules match Flashtastic's local config (Authentication → Providers → Email): minimum length 10, and lower and upper case letters plus digits required.
 
 ### Step 2: Make your encryption key
 On your computer, in `PackScanner/app`, run `npm run gen-key`. Copy the output and **save it in a password manager**. If you lose it, your saved codes can't be decrypted.
 
-### Step 3: Deploy on Render
-1. Sign up at https://render.com and connect your GitHub account.
-2. Choose **New → Blueprint** and pick this repository. Render reads `render.yaml` and sets up a free web service named `packscanner`.
-3. Enter the values it asks for (see the table below).
-4. Check **Settings → Auto-Deploy** says "After CI checks pass", so a push only goes live once GitHub Actions' `npm test` passes.
-5. When it says **Live**, open the address on your phone and sign up with an invited email.
+### Step 3: Deploy on Vercel
+1. In Vercel, choose **Add New → Project** and import this GitHub repository. Framework preset: **Other**. Leave the build and output settings alone (they come from `vercel.json`).
+2. Under **Environment Variables**, add the values from the table below (for Production).
+3. Deploy. If your address isn't `packscanner.vercel.app`, set `APP_ORIGIN` to the real one, update the Supabase redirect URL from Step 1, and redeploy.
+4. Open the address on your phone and sign up with an invited email.
+
+Vercel deploys every push to `main`. GitHub Actions runs `npm test` on the same push, but Vercel doesn't wait for it, so run `npm test` before you push.
 
 ### Step 4: Check that rate limits see your real IP
-Open `https://your-address/api/health`. The `yourIp` value should match your public IP (search "what is my ip"). If it shows a different address that stays the same from every device, set `TRUST_PROXY` to `2` on Render and check again.
+Open `https://your-address/api/health`. The `yourIp` value should match your public IP (search "what is my ip").
 
 ### All settings (environment variables)
 
 | Variable | Required | Example | What it is |
 |---|---|---|---|
-| `NODE_ENV` | yes | `production` | Turns on HSTS and strict checks (set by `render.yaml`) |
+| `NODE_ENV` | yes | `production` | Turns on HSTS and strict checks |
 | `ENCRYPTION_KEY` | yes | output of `npm run gen-key` | Encrypts saved codes. **Back it up.** |
-| `APP_ORIGIN` | yes | `https://packscanner.onrender.com` | The exact public https address of the site |
+| `APP_ORIGIN` | yes | `https://packscanner.vercel.app` | The exact public https address of the site |
 | `SUPABASE_URL` | yes | `https://abcd1234.supabase.co` | Flashtastic's Supabase project URL |
-| `SUPABASE_ANON_KEY` | yes | `eyJ…` or `sb_publishable_…` | The project's public anon (publishable) key. It's meant to be public. |
-| `DATABASE_URL` | yes | `postgresql://packscanner_app.abcd1234:…@aws-0-….pooler.supabase.com:5432/postgres` | Session pooler string for the `packscanner_app` role (Step 1) |
-| `DATABASE_CA_CERT` | yes | contents of `prod-ca-2021.crt` | Supabase's database CA certificate (PEM). You can paste it on one line with `\n` for line breaks. |
-| `DB_POOL_MAX` | no | `5` | Maximum open database connections |
+| `SUPABASE_ANON_KEY` | yes | `sb_publishable_…` | The project's public anon (publishable) key. It's meant to be public. |
+| `DATABASE_URL` | yes | `postgresql://packscanner_app.abcd1234:…@aws-1-….pooler.supabase.com:6543/postgres` | Transaction pooler string for the `packscanner_app` role (Step 1) |
+| `DATABASE_CA_CERT` | yes | contents of `prod-ca-2021.crt` | Supabase's database CA certificate (PEM). Multi-line is fine, or one line with `\n` for line breaks. |
+| `DB_POOL_MAX` | no | `1` | Connections per function instance. Use `1` on Vercel; the pooler handles the rest. Default 5. |
 | `TRUST_PROXY` | no | `1` (default) | Number of proxies in front of the app, so rate limits see each visitor's real IP |
 | `MAX_CODES_PER_USER` | no | `5000` | Per-account limit |
 | `RATE_LIMIT_SCALE` | no | `1` | Multiplies all rate limits |
 
-The server refuses to start if a required setting is missing or invalid, or if it can't reach the database or the `packscanner` table doesn't exist yet.
+A request fails with an error if a required setting is missing or invalid, or if the database can't be reached or `db/packscanner.sql` hasn't been run.
 
 ### Other hosts (Docker)
-The `Dockerfile` runs as a non-root user. Pass the same variables with `-e`. The site must be served over https.
+The `Dockerfile` runs the same app as a normal long-running server. Pass the same variables with `-e`. The site must be served over https.
 
 ## Day-to-day tasks
 
@@ -94,7 +101,7 @@ The `Dockerfile` runs as a non-root user. Pass the same variables with `-e`. The
 - **Forgot a password:** they use "Forgot password?" on the sign-in screen. The link works on the device that requested it.
 - **Remove someone:** delete their account in Flashtastic (or Supabase → Authentication → Users). Their PackScanner codes are deleted with it, and their sessions stop working at once.
 - **Backups:** use **Export** in the app's Saved tab now and then. Keep `ENCRYPTION_KEY` in a password manager; without it, the codes in the database can't be read.
-- **Updates:** run `npm audit` and `npm update` now and then, then push to GitHub. GitHub Actions runs `npm test`, and Render redeploys only after the tests pass.
+- **Updates:** run `npm audit` and `npm update` now and then, run `npm test`, then push to GitHub. Vercel deploys `main` automatically.
 
 ## What protects it
 
@@ -119,5 +126,5 @@ The `Dockerfile` runs as a non-root user. Pass the same variables with `-e`. The
 - The sign-in session is kept in the browser's local storage (supabase-js's default), not in an HttpOnly cookie. The strict CSP above is what keeps scripts from reading it.
 - The sign-up check tells people whether an email is invited and whether a username is taken (the same messages Flashtastic shows). It's rate limited, but it does reveal that much.
 - Email links (confirm, reset) must be opened in the same browser that asked for them.
-- PackScanner's rate limits are kept in memory. They reset when the server restarts or wakes from sleep.
+- Rate limits use fixed windows, so a client can send up to twice its limit across the boundary between two windows. If the database is down, requests are refused rather than let through unlimited.
 - No software can be guaranteed unbreakable. Keep dependencies updated, and treat any report of a problem seriously.

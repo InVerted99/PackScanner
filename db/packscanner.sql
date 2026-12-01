@@ -18,6 +18,13 @@ create table if not exists packscanner.codes (
 alter table packscanner.codes add column if not exists collection_enc bytea;
 create index if not exists codes_user on packscanner.codes (user_id, created_at desc);
 
+-- Rate-limit counters (fixed windows), shared by every serverless instance. key = "<limit>:<client or user>".
+create table if not exists packscanner.rate_limits (
+  key      text primary key,
+  hits     integer not null,
+  reset_at bigint not null -- ms since epoch when this window ends
+);
+
 -- The PackScanner server logs in as this role. It can touch its own table and
 -- the two lookups below, and nothing else in the Flashtastic database.
 do $$ begin
@@ -27,6 +34,7 @@ do $$ begin
 end $$;
 grant usage on schema packscanner to packscanner_app;
 grant select, insert, update, delete on packscanner.codes to packscanner_app;
+grant select, insert, update, delete on packscanner.rate_limits to packscanner_app;
 
 -- Sign-up pre-check, same messages as Flashtastic: is the email invited, is the username free?
 create or replace function packscanner.signup_check(p_email text, p_username text)

@@ -38,10 +38,14 @@ app.use('/api/codes', require('./routes/codes'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 /* ---------- website ---------- */
+// The page is served here (not from public/) so it always gets the security headers above, CSP included.
+// On Vercel, public/ is served by the CDN and only "/" and /api/* reach this app (see vercel.json).
+const page = path.join(__dirname, '..', 'views', 'index.html');
+app.get('/', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(page); });
 const publicDir = path.join(__dirname, '..', 'public');
 app.use('/vendor', express.static(path.join(publicDir, 'vendor'), { maxAge: '30d', immutable: true, index: false }));
 app.use(express.static(publicDir, {
-  index: 'index.html',
+  index: false,
   dotfiles: 'deny',
   setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
 }));

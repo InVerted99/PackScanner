@@ -4,14 +4,15 @@ const path = require('path');
 const crypto = require('crypto');
 
 const isProd = process.env.NODE_ENV === 'production';
+// Only used in development and tests (dev key file, PGlite); production (Vercel) has a read-only filesystem.
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(__dirname, '..', 'data'));
-fs.mkdirSync(dataDir, { recursive: true });
 
 // 32-byte master key (base64). Encrypts saved codes; losing it means losing the codes.
 function loadMasterKey() {
   let b64 = process.env.ENCRYPTION_KEY;
   if (!b64) {
     if (isProd) throw new Error('ENCRYPTION_KEY must be set in production. Generate one with: npm run gen-key');
+    fs.mkdirSync(dataDir, { recursive: true });
     const file = path.join(dataDir, 'dev-encryption.key');
     if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(32).toString('base64'), { mode: 0o600 });
     b64 = fs.readFileSync(file, 'utf8').trim();

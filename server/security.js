@@ -3,6 +3,7 @@ const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
 const net = require('net');
 const config = require('./config');
+const { PgStore } = require('./rateLimitStore');
 
 /* ---------- security headers ---------- */
 const headers = [
@@ -74,9 +75,10 @@ function clientKey(req) {
   return ip.replace(/^::ffff:/, '');
 }
 
-function limiter({ windowMs, limit, message, key, ...extra }) {
+function limiter(name, { windowMs, limit, message, key, ...extra }) {
   return rateLimit({
     ...extra,
+    store: new PgStore(name), // shared by all serverless instances
     windowMs,
     limit: Math.max(1, Math.round(limit * config.rateLimitScale)),
     standardHeaders: 'draft-7',
@@ -91,12 +93,12 @@ function limiter({ windowMs, limit, message, key, ...extra }) {
 
 const limits = {
   // every API call, per client
-  api: limiter({ windowMs: 15 * 60 * 1000, limit: 900 }),
+  api: limiter('api', { windowMs: 15 * 60 * 1000, limit: 900 }),
   // sign-up pre-checks, per client (limits probing for invited emails and usernames).
   // Sign-in, sign-up and password resets themselves are rate limited by Supabase.
-  signupCheck: limiter({ windowMs: 60 * 60 * 1000, limit: 30, message: 'Too many sign-up attempts. Try again later.' }),
+  signupCheck: limiter('signupCheck', { windowMs: 60 * 60 * 1000, limit: 30, message: 'Too many sign-up attempts. Try again later.' }),
   // changes to saved codes, per signed-in user
-  writes: limiter({ windowMs: 60 * 1000, limit: 60, key: req => (req.user ? 'u:' + req.user.id : clientKey(req)), message: 'Too many changes at once. Wait a minute and try again.' }),
+  writes: limiter('writes', { windowMs: 60 * 1000, limit: 60, key: req => (req.user ? 'u:' + req.user.id : clientKey(req)), message: 'Too many changes at once. Wait a minute and try again.' }),
 };
 
 module.exports = { headers, sameOrigin, requireJson, limits, clientKey };

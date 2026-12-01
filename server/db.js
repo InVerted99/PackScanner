@@ -104,6 +104,16 @@ const q = {
     run('UPDATE packscanner.codes SET used = $1, note_enc = $2, collection_enc = $3 WHERE id = $4 AND user_id = $5', [used, noteEnc, collectionEnc, id, userId]),
   deleteCode: (id, userId) => run('DELETE FROM packscanner.codes WHERE id = $1 AND user_id = $2', [id, userId]),
   deleteAllCodes: (userId) => run('DELETE FROM packscanner.codes WHERE user_id = $1', [userId]),
+
+  // Counts one hit in a fixed window; a window that has ended starts again from one.
+  rateLimitHit: (key, now, windowMs) => one(`INSERT INTO packscanner.rate_limits (key, hits, reset_at) VALUES ($1, 1, $2::bigint + $3::bigint)
+      ON CONFLICT (key) DO UPDATE SET
+        hits     = CASE WHEN rate_limits.reset_at <= $2::bigint THEN 1 ELSE rate_limits.hits + 1 END,
+        reset_at = CASE WHEN rate_limits.reset_at <= $2::bigint THEN $2::bigint + $3::bigint ELSE rate_limits.reset_at END
+      RETURNING hits, reset_at`, [key, now, windowMs]),
+  rateLimitUndo: (key) => run('UPDATE packscanner.rate_limits SET hits = GREATEST(hits - 1, 0) WHERE key = $1', [key]),
+  rateLimitReset: (key) => run('DELETE FROM packscanner.rate_limits WHERE key = $1', [key]),
+  rateLimitPurge: (now) => run('DELETE FROM packscanner.rate_limits WHERE reset_at < $1::bigint', [now]),
 };
 
 const close = () => driver.close();
