@@ -10,6 +10,8 @@
 <meta name="apple-mobile-web-app-title" content="PackScanner">
 <title>PackScanner</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/styles.css">
 <script src="/vendor/tesseract/tesseract.min.js" defer></script>
 <script src="/app.js" defer></script>
@@ -176,6 +178,7 @@
   <div class="grab"></div>
   <h2 id="accTitle">Account</h2>
   <p class="lead">Signed in as <b id="accUser"></b></p>
+  <p class="form-err" id="mustChangeMsg" role="alert" hidden>You signed in with a temporary password. Choose your own to continue.</p>
   <button class="btn block" id="logoutBtn"><svg><use href="#i-logout"/></svg>Sign out</button>
   <details class="acc-section">
     <summary>Change password</summary>

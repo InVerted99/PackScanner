@@ -47,7 +47,7 @@ async function loadSession(req, res, next) {
   }
   if (now - s.last_seen > 5 * 60 * 1000) await q.touchSession(now, hash);
   req.session = { tokenHash: hash, csrf_token: s.csrf_token };
-  req.user = { id: s.user_id, username: s.username };
+  req.user = { id: s.user_id, username: s.username, mustChangePassword: !!s.must_change_password };
   next();
 }
 
@@ -56,4 +56,10 @@ function requireAuth(req, res, next) {
   next();
 }
 
-module.exports = { createSession, clearSessionCookie, loadSession, requireAuth };
+// Accounts on a temporary password can only reach the auth routes until they change it.
+function requirePasswordChanged(req, res, next) {
+  if (req.user.mustChangePassword) return res.status(403).json({ error: 'Change your temporary password first' });
+  next();
+}
+
+module.exports = { createSession, clearSessionCookie, loadSession, requireAuth, requirePasswordChanged };

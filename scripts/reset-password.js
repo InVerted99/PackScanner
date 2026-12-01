@@ -12,9 +12,9 @@ async function main() {
   const user = await q.userByName(username);
   if (!user) { console.error(`No user named "${username}"`); return 1; }
   const password = crypto.randomBytes(12).toString('base64url');
-  await q.setPasswordAndRevoke(await hashPassword(password), user.id);
+  await q.setPasswordAndRevoke(await hashPassword(password), user.id, true);
   console.log(`New temporary password for ${user.username}: ${password}`);
-  console.log('Ask them to sign in and change it under Account → Change password.');
+  console.log('They will be asked to choose their own password at sign-in.');
   return 0;
 }
 

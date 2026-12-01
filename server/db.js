@@ -98,6 +98,8 @@ const SCHEMA = `
     UNIQUE (user_id, fingerprint)
   );
   CREATE INDEX IF NOT EXISTS codes_user ON codes (user_id, created_at DESC);
+  -- set for accounts given a temporary password (create-user, reset-password)
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false;
 `;
 
 let ready = null;
@@ -121,8 +123,8 @@ const q = {
   userCount: async () => Number((await one('SELECT COUNT(*) AS n FROM users', [])).n),
   userByName: (username) => one('SELECT * FROM users WHERE lower(username) = lower($1)', [username]),
   userById: (id) => one('SELECT * FROM users WHERE id = $1', [id]),
-  insertUser: (id, username, hash, createdAt) =>
-    run('INSERT INTO users (id, username, password_hash, created_at) VALUES ($1, $2, $3, $4)', [id, username, hash, createdAt]),
+  insertUser: (id, username, hash, createdAt, mustChange = false) =>
+    run('INSERT INTO users (id, username, password_hash, created_at, must_change_password) VALUES ($1, $2, $3, $4, $5)', [id, username, hash, createdAt, mustChange]),
   // count a failed login; lock the account once the threshold is reached
   recordFailure: (id, threshold, lockUntil) => run(`UPDATE users SET
       locked_until  = CASE WHEN failed_logins + 1 >= $1 THEN $2 ELSE locked_until END,
@@ -135,14 +137,14 @@ const q = {
     await t.query('DELETE FROM users WHERE id = $1', [id]);
   }),
   // change password and sign out every device, atomically
-  setPasswordAndRevoke: (hash, id) => tx(async (t) => {
-    await t.query('UPDATE users SET password_hash = $1, failed_logins = 0, locked_until = 0 WHERE id = $2', [hash, id]);
+  setPasswordAndRevoke: (hash, id, mustChange = false) => tx(async (t) => {
+    await t.query('UPDATE users SET password_hash = $1, failed_logins = 0, locked_until = 0, must_change_password = $3 WHERE id = $2', [hash, id, mustChange]);
     await t.query('DELETE FROM sessions WHERE user_id = $1', [id]);
   }),
 
   insertSession: (tokenHash, userId, csrf, now) =>
     run('INSERT INTO sessions (token_hash, user_id, csrf_token, created_at, last_seen) VALUES ($1, $2, $3, $4, $4)', [tokenHash, userId, csrf, now]),
-  sessionByHash: (hash) => one('SELECT s.*, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1', [hash]),
+  sessionByHash: (hash) => one('SELECT s.*, u.username, u.must_change_password FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1', [hash]),
   touchSession: (now, hash) => run('UPDATE sessions SET last_seen = $1 WHERE token_hash = $2', [now, hash]),
   deleteSession: (hash) => run('DELETE FROM sessions WHERE token_hash = $1', [hash]),
   purgeSessions: (idleBefore, createdBefore) =>

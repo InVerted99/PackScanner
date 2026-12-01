@@ -13,7 +13,7 @@ const GENERIC_LOGIN_ERROR = 'Incorrect username or password';
 
 router.get('/me', (req, res) => {
   if (!req.user) return res.status(401).json({ error: 'Not signed in' });
-  res.json({ user: { username: req.user.username }, csrfToken: req.session.csrf_token });
+  res.json({ user: { username: req.user.username, mustChangePassword: req.user.mustChangePassword }, csrfToken: req.session.csrf_token });
 });
 
 router.get('/options', (req, res) => {
@@ -63,7 +63,7 @@ router.post('/login', limits.auth, validate(schemas.login), async (req, res) => 
   }
   await q.clearFailures(user.id);
   const csrfToken = await createSession(res, user.id); // always a fresh session (prevents session fixation)
-  res.json({ user: { username: user.username }, csrfToken });
+  res.json({ user: { username: user.username, mustChangePassword: !!user.must_change_password }, csrfToken });
 });
 
 router.post('/logout', requireAuth, csrf, async (req, res) => {
@@ -76,6 +76,9 @@ router.post('/password', requireAuth, csrf, limits.auth, validate(schemas.change
   const user = await q.userById(req.user.id);
   if (!(await verifyPassword(req.body.currentPassword, user.password_hash))) {
     return res.status(401).json({ error: 'Current password is incorrect', fields: { currentPassword: 'Current password is incorrect' } });
+  }
+  if (req.body.newPassword === req.body.currentPassword) {
+    return res.status(400).json({ error: 'Choose a password different from your current one', fields: { newPassword: 'Choose a password different from your current one' } });
   }
   if (req.body.newPassword.toLowerCase().includes(user.username)) {
     return res.status(400).json({ error: 'Password must not contain your username', fields: { newPassword: 'Password must not contain your username' } });

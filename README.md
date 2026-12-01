@@ -16,7 +16,7 @@ Then create your account (website sign-up is off by default):
 ```
 npm run create-user -- yourname
 ```
-It prints a temporary password. Open http://localhost:3000, sign in, and change the password under **Account → Change password**.
+It prints a temporary password. Open http://localhost:3000, and sign in. The app asks you to choose your own password before anything else.
 In development mode the app uses a built-in PostgreSQL (PGlite) stored in `data/pgdata`, plus its own encryption key in `data/`. Stop `npm start` before running `create-user` locally, because the built-in database allows one program at a time. Your laptop webcam works on `localhost`.
 
 Run the security and API tests with `npm test`.
@@ -65,7 +65,7 @@ Write down the temporary password it prints, then close that PowerShell window s
    - `ENCRYPTION_KEY`: the key from step 2
    - `APP_ORIGIN`: `https://packscanner.onrender.com` (if Render shows a different address after creating the service, update this setting to match exactly)
    - `DATABASE_URL`: the Neon connection string
-4. Deploy. When it says **Live**, open the address on your phone, sign in with the temporary password, and change it under **Account → Change password**.
+4. Deploy. When it says **Live**, open the address on your phone, and sign in with the temporary password. The app makes you choose your own before continuing.
 
 ### Step 6: Check that rate limits see your real IP
 Open `https://your-address/api/health`. The `yourIp` value should match your phone's or computer's public IP (search "what is my ip").
@@ -103,12 +103,12 @@ The site must be served over https.
 
 Run these on your computer with `DATABASE_URL` set, as in step 3:
 - **Add another person:** `npm run create-user -- theirname`, or set `REGISTRATION=open` on Render to let people sign up themselves.
-- **Forgot a password:** `npm run reset-password -- <username>` prints a temporary password, unlocks the account and signs out all of its devices.
+- **Forgot a password:** `npm run reset-password -- <username>` prints a temporary password, unlocks the account and signs out all of its devices. They must choose a new password at their next sign-in.
 
 Only these two commands should run against the live database from your computer. Don't run `npm start` with the Neon connection string locally: your computer would use a different encryption key and couldn't read the saved codes.
 
 - **Backups:** use **Export** in the app's Saved tab now and then to keep your own copy. Don't count on the free database plan as your only backup. Keep `ENCRYPTION_KEY` in a password manager; without it, the codes in the database can't be read.
-- **Updates:** run `npm audit` and `npm update` now and then, then `npm test` before pushing to GitHub. Render redeploys automatically.
+- **Updates:** run `npm audit` and `npm update` now and then, then push to GitHub. GitHub Actions runs `npm test`, and Render redeploys only after the tests pass.
 
 ## What protects it
 

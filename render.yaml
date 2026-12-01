@@ -7,6 +7,7 @@ services:
     buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /api/health
+    autoDeployTrigger: checksPass # deploy only after GitHub Actions tests pass
     envVars:
       - key: NODE_ENV
         value: production

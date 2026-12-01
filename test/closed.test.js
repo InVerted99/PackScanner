@@ -34,4 +34,5 @@ test('create-user script makes an account that can sign in', async () => {
   const r = await c.req('POST', '/api/auth/login', { body: { username: 'owner', password } });
   assert.equal(r.status, 200);
   assert.equal(r.data.user.username, 'owner');
+  assert.equal(r.data.user.mustChangePassword, true, 'a temporary password must be changed at first sign-in');
 });

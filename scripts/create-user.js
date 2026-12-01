@@ -17,10 +17,10 @@ async function main() {
   }
   const { username } = parsed.data;
   if (await q.userByName(username)) { console.error(`A user named "${username}" already exists.`); return 1; }
-  await q.insertUser(crypto.randomUUID(), username, await hashPassword(password), Date.now());
+  await q.insertUser(crypto.randomUUID(), username, await hashPassword(password), Date.now(), true);
   console.log(`Created account "${username}".`);
   console.log(`Temporary password: ${password}`);
-  console.log('Sign in, then change it under Account → Change password.');
+  console.log('They will be asked to choose their own password at first sign-in.');
   return 0;
 }
 

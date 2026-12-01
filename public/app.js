@@ -953,10 +953,13 @@
     ['#pwForm', '#delForm'].forEach(f => { $(f).reset(); setFieldErrors($(f), {}); });
     $('#pwErr').textContent = $('#delErr').textContent = '';
     $$('.acc-section').forEach(d => d.open = false);
+    $('#mustChangeMsg').hidden = !mustChange;
+    if (mustChange) $('#pwForm').closest('details').open = true;
     accountSheet.classList.add('open'); scrim.classList.add('open');
+    if (mustChange) $('#curPass').focus();
   }
   function closeAccount() {
-    if (!accountSheet.classList.contains('open')) return;
+    if (!accountSheet.classList.contains('open') || mustChange) return;
     accountSheet.classList.remove('open');
     if (!sheetOpen()) scrim.classList.remove('open');
   }
@@ -980,8 +983,11 @@
     try {
       const r = await api.call('POST', '/api/auth/password', { currentPassword, newPassword });
       api.csrf = r.csrfToken;
+      const wasTemporary = mustChange;
+      mustChange = false;
       closeAccount();
       toast('Password updated. Other devices were signed out.');
+      if (wasTemporary) { showTab('scan'); await loadCodes().catch(e => toast(e.message)); }
     } catch (err) { setFieldErrors($('#pwForm'), err.fields); $('#pwErr').textContent = err.message; }
   });
   $('#delForm').addEventListener('submit', async (e) => {
@@ -997,11 +1003,14 @@
 
   /* ================= session state ================= */
   let currentUser = null;
+  let mustChange = false; // signed in with a temporary password: the account sheet stays open until it's changed
   async function signedIn(data) {
     api.csrf = data.csrfToken;
     currentUser = data.user.username;
+    mustChange = !!data.user.mustChangePassword;
     $('#accountName').textContent = currentUser;
     document.body.className = 'signed-in';
+    if (mustChange) return openAccount(); // before showTab, so the camera prompt waits until they're in
     showTab('scan');
     try { await loadCodes(); } catch (e) { toast(e.message); }
     showMigrateBanner();
@@ -1010,7 +1019,7 @@
   function signedOut(message) {
     if (document.body.classList.contains('signed-out')) return;
     document.body.className = 'signed-out';
-    api.csrf = null; currentUser = null; codes = [];
+    api.csrf = null; currentUser = null; codes = []; mustChange = false;
     stopCamera(); closeSheet(); closeAccount();
     $('#crop').classList.remove('open');
     rerender();

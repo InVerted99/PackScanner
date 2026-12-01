@@ -6,10 +6,10 @@ const { q } = require('../db');
 const { encrypt, decrypt, codeFingerprint } = require('../crypto');
 const { schemas, validate } = require('../validate');
 const { limits, csrf } = require('../security');
-const { requireAuth } = require('../sessions');
+const { requireAuth, requirePasswordChanged } = require('../sessions');
 
 const router = express.Router();
-router.use(requireAuth, csrf);
+router.use(requireAuth, requirePasswordChanged, csrf);
 
 function toJson(row, userId) {
   return {

@@ -222,6 +222,26 @@ test('changing password signs out other sessions', async () => {
   assert.equal((await client(srv.base).req('POST', '/api/auth/login', { body: { username: 'alice', password: PW } })).status, 401);
 });
 
+test('a temporary password must be changed before using the app', async () => {
+  const { q } = require('../server/db');
+  const { hashPassword } = require('../server/crypto');
+  const temp = 'temporary pass 123';
+  await q.insertUser(require('crypto').randomUUID(), 'invitee', await hashPassword(temp), Date.now(), true);
+  const c = client(srv.base);
+  let r = await c.req('POST', '/api/auth/login', { body: { username: 'invitee', password: temp } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.user.mustChangePassword, true);
+  assert.equal((await c.req('GET', '/api/auth/me')).data.user.mustChangePassword, true);
+  assert.equal((await c.req('GET', '/api/codes')).status, 403);
+  r = await c.req('POST', '/api/auth/password', { body: { currentPassword: temp, newPassword: temp } });
+  assert.equal(r.status, 400, 'keeping the temporary password is not a change');
+  assert.ok(r.data.fields.newPassword);
+  r = await c.req('POST', '/api/auth/password', { body: { currentPassword: temp, newPassword: 'my own passphrase' } });
+  assert.equal(r.status, 200);
+  assert.equal((await c.req('GET', '/api/auth/me')).data.user.mustChangePassword, false);
+  assert.equal((await c.req('GET', '/api/codes')).status, 200);
+});
+
 test('deleting the account removes everything', async () => {
   let r = await alice.req('POST', '/api/auth/delete-account', { body: { password: 'wrong one here' } });
   assert.equal(r.status, 401);
