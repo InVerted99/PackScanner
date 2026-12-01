@@ -14,6 +14,8 @@ create table if not exists packscanner.codes (
   created_at  bigint not null,
   unique (user_id, fingerprint)
 );
+-- Added after launch: the collection a code is filed in (encrypted name, null = none).
+alter table packscanner.codes add column if not exists collection_enc bytea;
 create index if not exists codes_user on packscanner.codes (user_id, created_at desc);
 
 -- The PackScanner server logs in as this role. It can touch its own table and

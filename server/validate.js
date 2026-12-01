@@ -24,6 +24,11 @@ const note = z.string()
   .transform(s => s.replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim())
   .pipe(z.string().max(80, 'Note must be at most 80 characters'));
 
+const collection = z.string()
+  .max(100, 'Collection name is too long')
+  .transform(s => s.replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim())
+  .pipe(z.string().max(40, 'Collection name must be at most 40 characters'));
+
 const createdAt = z.number().int()
   .refine(t => t >= Date.UTC(2020, 0, 1) && t <= Date.now() + 24 * 3600 * 1000, 'Invalid date');
 
@@ -32,6 +37,7 @@ const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f
 const codeItem = z.strictObject({
   code,
   note: note.optional(),
+  collection: collection.optional(),
   used: z.boolean().optional(),
   createdAt: createdAt.optional(),
 });
@@ -39,8 +45,8 @@ const codeItem = z.strictObject({
 const schemas = {
   signupCheck: z.strictObject({ email, username }),
   createCode: codeItem,
-  updateCode: z.strictObject({ used: z.boolean().optional(), note: note.optional() })
-    .refine(d => d.used !== undefined || d.note !== undefined, 'Nothing to update'),
+  updateCode: z.strictObject({ used: z.boolean().optional(), note: note.optional(), collection: collection.optional() })
+    .refine(d => d.used !== undefined || d.note !== undefined || d.collection !== undefined, 'Nothing to update'),
   importCodes: z.strictObject({ codes: z.array(codeItem).min(1, 'Nothing to import').max(1000, 'Import at most 1000 codes at a time') }),
   idParam: z.strictObject({ id }),
 };

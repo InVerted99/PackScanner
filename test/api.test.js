@@ -170,6 +170,28 @@ test('update and delete validate ids and fields', async () => {
   assert.equal(r.data.codes.find(c => c.id === aliceCodeId).used, true);
 });
 
+test('codes can be put in a collection, moved and taken out', async () => {
+  let r = await alice.req('POST', '/api/codes', { body: { code: 'COLL0001', collection: '  Red\u0000 packs ' } });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.code.collection, 'Red packs');
+  const id = r.data.code.id;
+  assert.equal((await alice.req('POST', '/api/codes', { body: { code: 'COLL0002' } })).data.code.collection, '');
+
+  r = await alice.req('PATCH', '/api/codes/' + id, { body: { collection: 'Blue' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.code.collection, 'Blue');
+  assert.equal(r.data.code.note, '', 'other fields are kept');
+  r = await alice.req('PATCH', '/api/codes/' + id, { body: { collection: '' } });
+  assert.equal(r.data.code.collection, '');
+  assert.equal((await alice.req('PATCH', '/api/codes/' + id, { body: { collection: 'x'.repeat(41) } })).status, 400);
+
+  r = await alice.req('POST', '/api/codes/import', { body: { codes: [{ code: 'COLL0003', collection: 'Blue' }] } });
+  assert.equal(r.data.added, 1);
+  assert.equal((await alice.req('GET', '/api/codes')).data.codes.find(c => c.code === 'COLL0003').collection, 'Blue');
+  const [row] = await rawQuery("SELECT collection_enc FROM packscanner.codes WHERE collection_enc IS NOT NULL LIMIT 1");
+  assert.ok(!Buffer.from(row.collection_enc).toString('latin1').includes('Blue'), 'collection names are encrypted');
+});
+
 test('import is validated and capped', async () => {
   let r = await alice.req('POST', '/api/codes/import', { body: { codes: Array.from({ length: 1001 }, (_, i) => ({ code: 'IMP' + String(i).padStart(5, '0') })) } });
   assert.equal(r.status, 400);

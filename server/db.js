@@ -81,9 +81,9 @@ const all = async (sql, params) => { await init(); return (await driver.query(sq
 const run = async (sql, params) => { await init(); return (await driver.query(sql, params)).count; };
 const tx = async (fn) => { await init(); return driver.tx(fn); };
 
-const INSERT_CODE = `INSERT INTO packscanner.codes (id, user_id, fingerprint, code_enc, note_enc, used, created_at)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`;
-const codeArgs = (r) => [r.id, r.userId, r.fingerprint, r.codeEnc, r.noteEnc, r.used, r.createdAt];
+const INSERT_CODE = `INSERT INTO packscanner.codes (id, user_id, fingerprint, code_enc, note_enc, used, created_at, collection_enc)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`;
+const codeArgs = (r) => [r.id, r.userId, r.fingerprint, r.codeEnc, r.noteEnc, r.used, r.createdAt, r.collectionEnc];
 
 const q = {
   init,
@@ -100,8 +100,8 @@ const q = {
     for (const r of rows) out.push((await t.query(INSERT_CODE, codeArgs(r))).count);
     return out;
   }),
-  updateCode: (id, userId, used, noteEnc) =>
-    run('UPDATE packscanner.codes SET used = $1, note_enc = $2 WHERE id = $3 AND user_id = $4', [used, noteEnc, id, userId]),
+  updateCode: (id, userId, used, noteEnc, collectionEnc) =>
+    run('UPDATE packscanner.codes SET used = $1, note_enc = $2, collection_enc = $3 WHERE id = $4 AND user_id = $5', [used, noteEnc, collectionEnc, id, userId]),
   deleteCode: (id, userId) => run('DELETE FROM packscanner.codes WHERE id = $1 AND user_id = $2', [id, userId]),
   deleteAllCodes: (userId) => run('DELETE FROM packscanner.codes WHERE user_id = $1', [userId]),
 };

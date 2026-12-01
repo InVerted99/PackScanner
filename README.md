@@ -43,7 +43,7 @@ On Render's free plan, the app **goes to sleep after about 15 minutes without vi
 
 ### Step 1: Prepare the Supabase project
 In the Supabase dashboard of Flashtastic's project:
-1. **SQL Editor:** paste and run `db/packscanner.sql`. Then give the server's role a strong password (use a password generator) and run:
+1. **SQL Editor:** paste and run `db/packscanner.sql`. (It's safe to run again; do that after updating PackScanner too, since new versions can add columns.) Then give the server's role a strong password (use a password generator) and run:
    ```sql
    alter role packscanner_app login password 'paste-a-long-random-password';
    ```

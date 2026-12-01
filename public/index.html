@@ -36,7 +36,7 @@
   <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
   <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></symbol>
-  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
 </svg>
 
@@ -80,7 +80,6 @@
       <button type="button" class="link-btn" data-modes="login" data-auth-go="forgot">Forgot password?</button>
       <button type="button" class="link-btn" data-modes="forgot" data-auth-go="login">Back to sign in</button>
     </form>
-    <p class="auth-foot"><svg><use href="#i-lock"/></svg>One account for PackScanner and Flashtastic. Your codes are encrypted and only visible to you.</p>
   </div>
 </main>
 
@@ -93,7 +92,7 @@
     <div class="top-right">
       <div class="top-tabs" role="tablist">
         <button data-tab="scan" class="active"><svg><use href="#i-scan"/></svg>Scan</button>
-        <button data-tab="vault"><svg><use href="#i-box"/></svg>Saved <span class="badge" data-count></span></button>
+        <button data-tab="vault"><svg><use href="#i-box"/></svg>Saved<span class="badge" data-count></span></button>
       </div>
       <button class="account-btn" id="accountBtn" aria-label="Account"><svg><use href="#i-user"/></svg><span id="accountName"></span></button>
     </div>
@@ -171,8 +170,9 @@
     </div>
     <div class="search">
       <svg><use href="#i-search"/></svg>
-      <input id="searchInput" type="search" placeholder="Search codes or notes" autocomplete="off">
+      <input id="searchInput" type="search" placeholder="Search codes, notes or collections" autocomplete="off">
     </div>
+    <div class="filters" id="collections" aria-label="Collections" hidden></div>
     <div class="filters" id="filters">
       <button data-filter="all" class="active">All</button>
       <button data-filter="unused">Unused</button>
@@ -235,12 +235,30 @@
   <p class="help" id="help"></p>
   <label class="field" for="noteInput">Note (optional)</label>
   <input class="note-input" id="noteInput" placeholder="e.g. Red pack, Saturday" autocomplete="off">
+  <label class="field" for="collectionInput">Collection (optional)</label>
+  <input class="note-input" id="collectionInput" list="collectionList" maxlength="40" placeholder="e.g. Birthday packs" autocomplete="off">
+  <datalist id="collectionList"></datalist>
   <div class="sheet-actions">
     <button class="btn" id="copyBtn"><svg><use href="#i-copy"/></svg>Copy</button>
     <button class="btn primary" id="saveBtn"><svg><use href="#i-box"/></svg>Save</button>
     <button class="btn ghost full" id="againBtn"><svg><use href="#i-scan"/></svg>Scan another</button>
   </div>
 </div>
+
+<!-- move a code to a collection -->
+<dialog class="move" id="moveDialog" aria-labelledby="moveTitle">
+  <form method="dialog" id="moveForm">
+    <h1 id="moveTitle">Move to collection</h1>
+    <p class="lead" id="moveLead"></p>
+    <label class="field" for="moveInput">New collection</label>
+    <div class="move-new">
+      <input class="note-input" id="moveInput" maxlength="40" placeholder="Name" autocomplete="off" autofocus>
+      <button class="btn primary" id="moveNewBtn">Move</button>
+    </div>
+    <div class="filters move-pick" id="movePick"></div>
+    <button class="btn ghost block" value="cancel">Cancel</button>
+  </form>
+</dialog>
 
 <!-- crop modal for uploaded photos -->
 <div class="crop" id="crop">

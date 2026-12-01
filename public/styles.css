@@ -59,7 +59,7 @@ header.top {
 }
 .brand-logo svg { width: 20px; height: 20px; }
 .top-tabs { display: none; gap: 4px; background: var(--surface); border: 1px solid var(--border); padding: 4px; border-radius: 12px; }
-.top-tabs button { padding: 8px 14px; border-radius: 9px; color: var(--muted); font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.top-tabs button { height: 34px; padding: 0 14px; border-radius: 9px; color: var(--muted); font-weight: 600; display: flex; gap: 8px; align-items: center; }
 .top-tabs button.active { background: var(--surface-2); color: var(--text); }
 
 .view { display: none; }
@@ -307,6 +307,20 @@ label.field { display: block; font-size: 12px; font-weight: 600; color: var(--mu
 .sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .sheet-actions .full { grid-column: 1 / -1; }
 
+/* ---------- move-to-collection dialog ---------- */
+.move {
+  width: min(420px, calc(100vw - 32px)); padding: 18px; border-radius: 20px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.move:modal { overscroll-behavior: contain; }
+.move::backdrop { background: rgba(0,0,0,.55); overflow: hidden; overscroll-behavior: contain; }
+.move h1 { margin: 0 0 4px; font-size: 19px; }
+.move .lead { color: var(--muted); font-size: 13.5px; margin: 0 0 14px; overflow-wrap: anywhere; }
+.move-new { display: flex; gap: 8px; }
+.move-new .note-input { flex: 1; min-width: 0; }
+.move-pick { flex-wrap: wrap; }
+.move-pick:empty { display: none; }
+
 /* ---------- crop modal ---------- */
 .crop {
   position: fixed; inset: 0; z-index: 60; background: #000; display: none; flex-direction: column;
@@ -378,7 +392,7 @@ body.signed-in .auth { display: none; }
 /* ---------- header account ---------- */
 .top-right { display: flex; align-items: center; gap: 10px; }
 .account-btn {
-  height: 40px; padding: 0 12px; border-radius: 12px; display: inline-flex; align-items: center; gap: 8px;
+  height: 44px; padding: 0 12px; border-radius: 12px; display: inline-flex; align-items: center; gap: 8px;
   background: var(--surface); border: 1px solid var(--border); font-weight: 600; font-size: 14px; max-width: 180px;
 }
 .account-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -420,8 +434,6 @@ body.signed-in .auth { display: none; }
 .pw-meter span.s2 { width: 50%; background: #f5a524; }
 .pw-meter span.s3 { width: 75%; background: #9bc53d; }
 .pw-meter span.s4 { width: 100%; background: var(--ok); }
-.auth-foot { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 12.5px; margin: 18px 0 0; text-align: center; }
-.auth-foot svg { width: 14px; height: 14px; }
 
 /* ---------- account sheet ---------- */
 .acc-section { border: 1px solid var(--border); border-radius: 14px; margin-top: 12px; padding: 0 14px; }

@@ -37,6 +37,9 @@
   const clean = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   // Mirrors the server rules so mistakes are caught before sending.
   const CODE_RE = /^[A-Z0-9]{4,32}$/;
+  const cleanCollection = (s) => cleanNote(s).slice(0, 40).trim();
+  // Collections exist while at least one code is in them, sorted by name.
+  const collectionNames = () => [...new Set(codes.map(c => c.collection).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const cleanNote = (s) => String(s || '').replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
 
   /* ================= tabs ================= */
@@ -572,7 +575,7 @@
     if (btn.classList.contains('busy')) return;
     btn.classList.add('busy');
     try {
-      const { code } = await api.call('POST', '/api/codes', { code: v, note: cleanNote($('#noteInput').value) });
+      const { code } = await api.call('POST', '/api/codes', { code: v, note: cleanNote($('#noteInput').value), collection: cleanCollection($('#collectionInput').value) });
       codes.unshift(code);
     } catch (e) { return toast(e.message); }
     finally { btn.classList.remove('busy'); }
@@ -678,7 +681,12 @@
   });
 
   /* ================= saved list ================= */
-  let filter = 'all', query = '';
+  let filter = 'all', query = '', collection = null; // collection: null = all codes
+  $('#collections').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    collection = b.dataset.collection ?? null;
+    renderList();
+  });
   $('#filters').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     filter = b.dataset.filter;
@@ -719,11 +727,13 @@
       } else toast('Copy failed. Press and hold the code to copy it.');
     });
     const meta = el('div', { class: 'meta' }, el('span', {}, fmtDate(c.createdAt)));
+    if (c.collection && !compact) meta.append(el('span', { class: 'note' }, '· ' + c.collection));
     if (c.note) meta.append(el('span', { class: 'note' }, '· ' + c.note));
     if (c.used) meta.append(el('span', {}, '· Used'));
     const actions = el('div', { class: 'item-actions' }, copyBtn);
     if (!compact) {
       actions.append(
+        el('button', { class: 'icon-btn', title: 'Move to collection', 'aria-label': 'Move ' + c.code + ' to a collection', onclick: () => openMove(c.id) }, icon('folder')),
         el('button', { class: 'icon-btn', title: c.used ? 'Mark as unused' : 'Mark as used', 'aria-label': 'Toggle used', onclick: () => toggleUsed(c.id) }, icon(c.used ? 'undo' : 'done')),
         el('button', { class: 'icon-btn', title: 'Delete', 'aria-label': 'Delete ' + c.code, onclick: () => remove(c.id) }, icon('trash'))
       );
@@ -736,10 +746,15 @@
     const list = $('#list'); list.replaceChildren();
     const unused = codes.filter(c => !c.used).length;
     $('#vaultSub').textContent = `${codes.length} code${codes.length === 1 ? '' : 's'} · ${unused} unused`;
-    $('#copyAllBtn').disabled = !unused;
     $('#exportBtn').disabled = !codes.length;
-    let rows = codes.filter(c => filter === 'all' || (filter === 'used' ? c.used : !c.used));
-    if (query) rows = rows.filter(c => c.code.includes(query) || (c.note || '').toUpperCase().includes(query));
+    const names = collectionNames();
+    if (collection !== null && !names.includes(collection)) collection = null; // its last code moved or was deleted
+    const chip = (label, value) => el('button', { 'aria-pressed': String(collection === value), class: collection === value ? 'active' : '', ...(value === null ? {} : { 'data-collection': value }) }, label);
+    $('#collections').replaceChildren(chip('All collections', null), ...names.map(n => chip(n, n)));
+    $('#collections').hidden = !names.length;
+    $('#copyAllBtn').disabled = !inCollection().some(c => !c.used);
+    let rows = inCollection().filter(c => filter === 'all' || (filter === 'used' ? c.used : !c.used));
+    if (query) rows = rows.filter(c => c.code.includes(query) || [c.note, c.collection].some(s => (s || '').toUpperCase().includes(query)));
     if (!rows.length) {
       list.append(el('div', { class: 'empty span-all' },
         el('span', { html: '<svg><use href="#i-box"/></svg>' }),
@@ -749,6 +764,7 @@
     }
     rows.forEach(c => list.append(itemNode(c)));
   }
+  const inCollection = () => collection === null ? codes : codes.filter(c => c.collection === collection);
   function renderRecent() {
     const wrap = $('#recentWrap'), box = $('#recent');
     const top = codes.filter(c => !c.used).slice(0, 3);
@@ -759,7 +775,11 @@
     const n = codes.filter(c => !c.used).length;
     $$('[data-count]').forEach(b => b.textContent = n ? String(n) : '');
   }
-  function renderAll() { renderCount(); renderRecent(); if ($('#view-vault').classList.contains('active')) renderList(); }
+  function renderAll() {
+    $('#collectionList').replaceChildren(...collectionNames().map(n => el('option', { value: n })));
+    renderCount(); renderRecent();
+    if ($('#view-vault').classList.contains('active')) renderList();
+  }
 
   function rerender() { renderAll(); renderList(); }
   async function toggleUsed(id) {
@@ -770,6 +790,30 @@
     } catch (e) { toast(e.message); }
     rerender();
   }
+  const moveDialog = $('#moveDialog');
+  let moving = null;
+  function openMove(id) {
+    moving = codes.find(x => x.id === id); if (!moving) return;
+    $('#moveLead').textContent = moving.code + (moving.collection ? ' is in ' + moving.collection + '.' : ' is not in a collection.');
+    $('#moveInput').value = '';
+    const pick = (label, value) => el('button', { class: moving.collection === value ? 'active' : '', 'data-collection': value }, label);
+    $('#movePick').replaceChildren(...collectionNames().map(n => pick(n, n)), ...(moving.collection ? [pick('No collection', '')] : []));
+    moveDialog.showModal();
+  }
+  $('#moveForm').addEventListener('submit', async (e) => {
+    const b = e.submitter, c = moving;
+    if (!b || b.value === 'cancel' || !c) return;
+    const name = b.id === 'moveNewBtn' ? cleanCollection($('#moveInput').value) : b.dataset.collection;
+    if (b.id === 'moveNewBtn' && !name) { e.preventDefault(); $('#moveInput').focus(); return; } // keep the dialog open
+    if (name === c.collection) return;
+    try {
+      const { code } = await api.call('PATCH', '/api/codes/' + encodeURIComponent(c.id), { collection: name });
+      Object.assign(c, code);
+      toast(name ? `Moved ${c.code} to ${name}` : `Took ${c.code} out of its collection`);
+    } catch (err) { toast(err.message); }
+    rerender();
+  });
+
   async function remove(id) {
     const i = codes.findIndex(x => x.id === id); if (i < 0) return;
     const gone = codes[i];
@@ -779,7 +823,7 @@
     rerender();
     toast('Deleted ' + gone.code, 'Undo', async () => {
       try {
-        const { code } = await api.call('POST', '/api/codes', { code: gone.code, note: gone.note || '', used: gone.used, createdAt: gone.createdAt });
+        const { code } = await api.call('POST', '/api/codes', { code: gone.code, note: gone.note || '', collection: gone.collection || '', used: gone.used, createdAt: gone.createdAt });
         codes.splice(Math.min(i, codes.length), 0, code);
         rerender();
       } catch (e) { toast(e.message); }
@@ -799,6 +843,7 @@
       valid.push({
         code,
         note: cleanNote(typeof x.note === 'string' ? x.note : ''),
+        collection: cleanCollection(typeof x.collection === 'string' ? x.collection : ''),
         used: x.used === true,
         ...(Number.isInteger(t) && t >= Date.UTC(2020, 0, 1) && t <= Date.now() ? { createdAt: t } : {}),
       });
@@ -818,7 +863,7 @@
   }
 
   $('#copyAllBtn').addEventListener('click', async () => {
-    const list = codes.filter(c => !c.used).map(c => c.code);
+    const list = inCollection().filter(c => !c.used).map(c => c.code);
     if (!list.length) return;
     toast(await copyText(list.join('\n')) ? `Copied ${list.length} code${list.length === 1 ? '' : 's'}` : 'Copy failed');
   });
@@ -1099,6 +1144,8 @@
     codes = [];
     stopCamera(); closeSheet(); closeAccount();
     $('#crop').classList.remove('open');
+    moveDialog.close();
+    $('#collectionInput').value = ''; // kept between scans, but not for the next account
     rerender();
     setAuthMode('login');
     if (message) $('#authErr').textContent = message;
