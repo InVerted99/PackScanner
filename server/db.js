@@ -1,7 +1,6 @@
 'use strict';
-// Database: PostgreSQL.
-// Production uses Neon (or any Postgres) via DATABASE_URL=postgresql://...
-// Without DATABASE_URL (development and tests) it uses PGlite, an embedded Postgres stored in DATA_DIR.
+// Database: the shared Supabase Postgres (tables in the "packscanner" schema, see db/packscanner.sql).
+// Without DATABASE_URL (the test suite) it uses PGlite, an embedded Postgres stored in DATA_DIR.
 const path = require('path');
 const config = require('./config');
 
@@ -15,16 +14,16 @@ function postgresDriver(url) {
   u.searchParams.delete('sslmode');
   const pool = new pg.Pool({
     connectionString: u.toString(),
-    // Neon requires TLS; verify the certificate so the connection can't be intercepted
-    ssl: local ? false : { rejectUnauthorized: true },
+    // Verify the certificate so the connection can't be intercepted. Supabase signs it with its own CA (DATABASE_CA_CERT).
+    ssl: local ? false : { rejectUnauthorized: true, ...(config.databaseCaCert ? { ca: config.databaseCaCert } : {}) },
     max: config.dbPoolMax,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 15000, // Neon's free compute can take a moment to wake up
+    connectionTimeoutMillis: 15000,
   });
-  // Neon closes idle connections; log instead of crashing
+  // The pooler closes idle connections; log instead of crashing
   pool.on('error', (e) => console.error('[db] idle connection error:', e.message));
   const wrap = (r) => ({ rows: r.rows, count: r.rowCount });
-  // A pooled connection can be dropped (Neon closes idle ones and suspends when unused); retry once on a new one.
+  // A pooled connection can be dropped (the pooler closes idle ones); retry once on a new one.
   const dropped = (e) => ['57P01', '08000', '08003', '08006'].includes(e.code) ||
     /Connection terminated|ECONNRESET|EPIPE|connection error/i.test(String(e.message));
   return {
@@ -68,43 +67,11 @@ const driver = config.databaseUrl
   ? postgresDriver(config.databaseUrl)
   : pgliteDriver(path.join(config.dataDir, 'pgdata'));
 
-/* ---------- schema ---------- */
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS users (
-    id            TEXT PRIMARY KEY,
-    username      TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    created_at    BIGINT NOT NULL,
-    failed_logins INTEGER NOT NULL DEFAULT 0,
-    locked_until  BIGINT NOT NULL DEFAULT 0
-  );
-  CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower ON users (lower(username));
-  CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    csrf_token TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    last_seen  BIGINT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
-  CREATE TABLE IF NOT EXISTS codes (
-    id          TEXT PRIMARY KEY,
-    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    fingerprint TEXT NOT NULL,
-    code_enc    BYTEA NOT NULL,
-    note_enc    BYTEA,
-    used        SMALLINT NOT NULL DEFAULT 0 CHECK (used IN (0, 1)),
-    created_at  BIGINT NOT NULL,
-    UNIQUE (user_id, fingerprint)
-  );
-  CREATE INDEX IF NOT EXISTS codes_user ON codes (user_id, created_at DESC);
-  -- set for accounts given a temporary password (create-user, reset-password)
-  ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false;
-`;
-
+/* ---------- queries ---------- */
+// The tables come from db/packscanner.sql (run once on Supabase). Fail at startup if it hasn't been run.
 let ready = null;
 function init() {
-  if (!ready) ready = Promise.resolve(driver.exec(SCHEMA)).catch(e => { ready = null; throw e; });
+  if (!ready) ready = driver.query('SELECT 1 FROM packscanner.codes LIMIT 0', []).catch(e => { ready = null; throw e; });
   return ready;
 }
 
@@ -114,45 +81,18 @@ const all = async (sql, params) => { await init(); return (await driver.query(sq
 const run = async (sql, params) => { await init(); return (await driver.query(sql, params)).count; };
 const tx = async (fn) => { await init(); return driver.tx(fn); };
 
-const INSERT_CODE = `INSERT INTO codes (id, user_id, fingerprint, code_enc, note_enc, used, created_at)
+const INSERT_CODE = `INSERT INTO packscanner.codes (id, user_id, fingerprint, code_enc, note_enc, used, created_at)
                      VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`;
 const codeArgs = (r) => [r.id, r.userId, r.fingerprint, r.codeEnc, r.noteEnc, r.used, r.createdAt];
 
 const q = {
   init,
-  userCount: async () => Number((await one('SELECT COUNT(*) AS n FROM users', [])).n),
-  userByName: (username) => one('SELECT * FROM users WHERE lower(username) = lower($1)', [username]),
-  userById: (id) => one('SELECT * FROM users WHERE id = $1', [id]),
-  insertUser: (id, username, hash, createdAt, mustChange = false) =>
-    run('INSERT INTO users (id, username, password_hash, created_at, must_change_password) VALUES ($1, $2, $3, $4, $5)', [id, username, hash, createdAt, mustChange]),
-  // count a failed login; lock the account once the threshold is reached
-  recordFailure: (id, threshold, lockUntil) => run(`UPDATE users SET
-      locked_until  = CASE WHEN failed_logins + 1 >= $1 THEN $2 ELSE locked_until END,
-      failed_logins = CASE WHEN failed_logins + 1 >= $1 THEN 0 ELSE failed_logins + 1 END
-    WHERE id = $3`, [threshold, lockUntil, id]),
-  clearFailures: (id) => run('UPDATE users SET failed_logins = 0, locked_until = 0 WHERE id = $1', [id]),
-  deleteUser: (id) => tx(async (t) => {
-    await t.query('DELETE FROM codes WHERE user_id = $1', [id]);
-    await t.query('DELETE FROM sessions WHERE user_id = $1', [id]);
-    await t.query('DELETE FROM users WHERE id = $1', [id]);
-  }),
-  // change password and sign out every device, atomically
-  setPasswordAndRevoke: (hash, id, mustChange = false) => tx(async (t) => {
-    await t.query('UPDATE users SET password_hash = $1, failed_logins = 0, locked_until = 0, must_change_password = $3 WHERE id = $2', [hash, id, mustChange]);
-    await t.query('DELETE FROM sessions WHERE user_id = $1', [id]);
-  }),
+  sessionUserId: async (sessionId) => (await one('SELECT packscanner.session_user_id($1) AS id', [sessionId])).id,
+  signupCheck: (email, username) => one('SELECT invited, username_taken FROM packscanner.signup_check($1, $2)', [email, username]),
 
-  insertSession: (tokenHash, userId, csrf, now) =>
-    run('INSERT INTO sessions (token_hash, user_id, csrf_token, created_at, last_seen) VALUES ($1, $2, $3, $4, $4)', [tokenHash, userId, csrf, now]),
-  sessionByHash: (hash) => one('SELECT s.*, u.username, u.must_change_password FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1', [hash]),
-  touchSession: (now, hash) => run('UPDATE sessions SET last_seen = $1 WHERE token_hash = $2', [now, hash]),
-  deleteSession: (hash) => run('DELETE FROM sessions WHERE token_hash = $1', [hash]),
-  purgeSessions: (idleBefore, createdBefore) =>
-    run('DELETE FROM sessions WHERE last_seen < $1 OR created_at < $2', [idleBefore, createdBefore]),
-
-  listCodes: (userId) => all('SELECT * FROM codes WHERE user_id = $1 ORDER BY created_at DESC', [userId]),
-  countCodes: async (userId) => Number((await one('SELECT COUNT(*) AS n FROM codes WHERE user_id = $1', [userId])).n),
-  codeById: (id, userId) => one('SELECT * FROM codes WHERE id = $1 AND user_id = $2', [id, userId]),
+  listCodes: (userId) => all('SELECT * FROM packscanner.codes WHERE user_id = $1 ORDER BY created_at DESC', [userId]),
+  countCodes: async (userId) => Number((await one('SELECT COUNT(*) AS n FROM packscanner.codes WHERE user_id = $1', [userId])).n),
+  codeById: (id, userId) => one('SELECT * FROM packscanner.codes WHERE id = $1 AND user_id = $2', [id, userId]),
   insertCode: (row) => run(INSERT_CODE, codeArgs(row)),
   // inserts in one transaction; returns rows affected per item (0 = duplicate)
   insertCodes: (rows) => tx(async (t) => {
@@ -161,17 +101,12 @@ const q = {
     return out;
   }),
   updateCode: (id, userId, used, noteEnc) =>
-    run('UPDATE codes SET used = $1, note_enc = $2 WHERE id = $3 AND user_id = $4', [used, noteEnc, id, userId]),
-  deleteCode: (id, userId) => run('DELETE FROM codes WHERE id = $1 AND user_id = $2', [id, userId]),
+    run('UPDATE packscanner.codes SET used = $1, note_enc = $2 WHERE id = $3 AND user_id = $4', [used, noteEnc, id, userId]),
+  deleteCode: (id, userId) => run('DELETE FROM packscanner.codes WHERE id = $1 AND user_id = $2', [id, userId]),
+  deleteAllCodes: (userId) => run('DELETE FROM packscanner.codes WHERE user_id = $1', [userId]),
 };
-
-async function purgeExpiredSessions() {
-  const now = Date.now();
-  try { await q.purgeSessions(now - config.sessionIdleMs, now - config.sessionMaxMs); }
-  catch (e) { console.error('[db] session cleanup failed:', e.message); }
-}
-setInterval(purgeExpiredSessions, 3600 * 1000).unref();
 
 const close = () => driver.close();
 
-module.exports = { q, init, close, purgeExpiredSessions, query: all };
+// exec and query (no init check) are for the test suite, which builds the schema itself.
+module.exports = { q, init, close, exec: (sql) => driver.exec(sql), query: async (sql, params) => (await driver.query(sql, params)).rows };

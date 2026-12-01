@@ -39,10 +39,22 @@ function parseOrigin(v) {
   return u.origin;
 }
 
-// PostgreSQL connection string, e.g. Neon's postgresql://user:password@ep-xxx.neon.tech/neondb?sslmode=require
+// Shared Supabase project (Flashtastic's): accounts, email confirmation and password resets.
+function parseSupabaseUrl(v) {
+  if (!v) throw new Error('SUPABASE_URL must be set, e.g. https://abcd.supabase.co (or http://127.0.0.1:54321 for local Supabase)');
+  const u = new URL(v);
+  if (isProd && u.protocol !== 'https:') throw new Error('SUPABASE_URL must use https in production');
+  return u.origin;
+}
+function requiredEnv(name) {
+  if (!process.env[name]) throw new Error(`${name} must be set`);
+  return process.env[name];
+}
+
+// PostgreSQL connection string for the shared Supabase database, logged in as the packscanner_app role.
 function parseDatabaseUrl(v) {
   if (!v) {
-    if (isProd) throw new Error('DATABASE_URL must be set in production (your Neon connection string, postgresql://...)');
+    if (isProd) throw new Error('DATABASE_URL must be set in production (the Supabase connection string for the packscanner_app role, postgresql://...)');
     return null;
   }
   let u;
@@ -62,19 +74,15 @@ module.exports = Object.freeze({
   dataDir,
   databaseUrl: parseDatabaseUrl(process.env.DATABASE_URL),
   dbPoolMax: intEnv('DB_POOL_MAX', 5), // max open database connections
+  // Supabase's database CA certificate (PEM text, from Project Settings → Database → SSL). Literal \n are turned into newlines.
+  databaseCaCert: process.env.DATABASE_CA_CERT ? process.env.DATABASE_CA_CERT.replace(/\\n/g, '\n') : null,
   masterKey: loadMasterKey(),
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   // Public URL of the site, e.g. https://packscanner.example.com. Used to verify request origins.
   appOrigin: parseOrigin(process.env.APP_ORIGIN),
-  // Sign-up from the website is off unless REGISTRATION=open. Create accounts with: npm run create-user -- <name>
-  registrationOpen: process.env.REGISTRATION === 'open',
-  maxUsers: intEnv('MAX_USERS', 1000),
+  supabaseUrl: parseSupabaseUrl(process.env.SUPABASE_URL),
+  supabaseAnonKey: requiredEnv('SUPABASE_ANON_KEY'), // public by design; Row Level Security protects Flashtastic's data
   // Multiplies every rate limit (e.g. 2 = twice as many requests allowed). The test suite raises it.
   rateLimitScale: Number(process.env.RATE_LIMIT_SCALE) > 0 ? Number(process.env.RATE_LIMIT_SCALE) : 1,
   maxCodesPerUser: intEnv('MAX_CODES_PER_USER', 5000),
-  sessionIdleMs: 7 * 24 * 3600 * 1000,      // log out after 7 days of no use
-  sessionMaxMs: 30 * 24 * 3600 * 1000,      // and always after 30 days
-  lockoutThreshold: 10,                     // failed logins before a temporary lock
-  lockoutMs: 15 * 60 * 1000,
-  cookieName: isProd ? '__Host-psid' : 'psid',
 });

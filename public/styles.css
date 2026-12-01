@@ -444,3 +444,9 @@ body.signed-in .auth { display: none; }
 .btn.busy { opacity: .6; pointer-events: none; }
 
 .seg[hidden] { display: none; }
+
+/* sign-in modes: forgot / reset titles, notes and links */
+.auth-title { font-size: 17px; margin: 0 0 12px; }
+.auth-note { background: var(--accent-soft); color: var(--text); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin: 0 0 16px; }
+#authForm .link-btn { display: block; margin: 10px auto 0; }
+#authForm [hidden] { display: none; }

@@ -7,18 +7,20 @@
   class ApiError extends Error {
     constructor(message, status, fields) { super(message); this.status = status; this.fields = fields || {}; }
   }
+  let sb = null; // Supabase client (shared Flashtastic accounts), created at start-up from /api/config
   const api = {
-    csrf: null,
     async call(method, url, body) {
       const opts = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
       if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
-      if (method !== 'GET' && api.csrf) opts.headers['X-CSRF-Token'] = api.csrf;
+      // The Supabase access token says who is signed in (supabase-js refreshes it automatically).
+      const session = sb && (await sb.auth.getSession()).data.session;
+      if (session) opts.headers.Authorization = 'Bearer ' + session.access_token;
       let res;
       try { res = await fetch(url, opts); }
       catch { throw new ApiError('Can’t reach the server. Check your connection.', 0); }
       let data = {};
       try { data = await res.json(); } catch {}
-      if (res.status === 401 && !url.startsWith('/api/auth/')) { signedOut('Your session ended. Please sign in again.'); }
+      if (res.status === 401) { if (sb) sb.auth.signOut({ scope: 'local' }).catch(() => {}); signedOut('Your session ended. Please sign in again.'); }
       if (!res.ok) throw new ApiError(data.error || 'Something went wrong. Please try again.', res.status, data.fields);
       return data;
     },
@@ -867,10 +869,24 @@
   });
   $('#migrateDismiss').addEventListener('click', () => { $('#migrateBanner').hidden = true; });
 
-  /* ================= sign in / register ================= */
+  /* ================= sign in / create account / forgot / reset ================= */
+  // Accounts are shared with Flashtastic through Supabase; these mirror its rules and messages.
   let authMode = 'login';
-  const authForm = $('#authForm'), authUser = $('#authUser'), authPass = $('#authPass');
-  const USER_RE = /^[a-zA-Z0-9_.-]{3,32}$/;
+  let recovering = false; // arrived from a password-reset email
+  const authForm = $('#authForm'), authEmail = $('#authEmail'), authUser = $('#authUser'), authName = $('#authName'), authPass = $('#authPass');
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const USER_RE = /^[a-z0-9_]{3,24}$/;
+  const RESERVED = new Set(['admin', 'administrator', 'root', 'system', 'support', 'help', 'flashtastic', 'moderator', 'api', 'null', 'undefined', 'me', 'settings']);
+  const COMMON = new Set(['password123', 'password1234', 'qwerty12345', '1234567890', '123456789a', 'iloveyou123', 'welcome123', 'admin12345', 'letmein123', 'passw0rd123', 'flashtastic1', 'flashtastic123']);
+  const TOO_MANY = 'Too many attempts. Please wait a few minutes and try again.';
+  const GENERIC = 'Something went wrong. Please try again.';
+  function passwordProblem(p) {
+    if (p.length < 10) return 'Use at least 10 characters';
+    if (new TextEncoder().encode(p).length > 72) return 'Password is too long (max 72 bytes)';
+    if (!(/[a-z]/.test(p) && /[A-Z]/.test(p) && /\d/.test(p))) return 'Use upper and lower case letters and a number';
+    if (COMMON.has(p.toLowerCase())) return 'That password is too common';
+    return '';
+  }
 
   function setFieldErrors(form, fields) {
     form.querySelectorAll('[data-err]').forEach(p => {
@@ -879,17 +895,25 @@
       if (input) input.classList.toggle('invalid', !!(fields && fields[p.dataset.err]));
     });
   }
-  function setAuthMode(mode) {
+  const SUBMIT = { login: 'Sign in', register: 'Create account', forgot: 'Send reset link', reset: 'Save new password' };
+  function setAuthMode(mode, note) {
     authMode = mode;
     $$('[data-auth]').forEach(b => { b.classList.toggle('active', b.dataset.auth === mode); b.setAttribute('aria-selected', String(b.dataset.auth === mode)); });
-    $('#authSubmit').textContent = mode === 'login' ? 'Sign in' : 'Create account';
+    authForm.querySelectorAll('[data-modes]').forEach(el => { el.hidden = !el.dataset.modes.split(' ').includes(mode); });
+    $('.seg').hidden = mode === 'forgot' || mode === 'reset';
+    $('#authTitle').textContent = mode === 'forgot' ? 'Reset your password' : 'Choose a new password';
+    $('#authPassLabel').textContent = mode === 'reset' ? 'New password' : 'Password';
+    $('#authSubmit').textContent = SUBMIT[mode];
     authPass.setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
     $('#pwHint').hidden = $('#pwMeter').hidden = mode === 'login';
+    $('#authNote').textContent = note || '';
+    $('#authNote').hidden = !note;
     $('#authErr').textContent = '';
     setFieldErrors(authForm, {});
     updateMeter();
   }
   $$('[data-auth]').forEach(b => b.addEventListener('click', () => setAuthMode(b.dataset.auth)));
+  $$('[data-auth-go]').forEach(b => b.addEventListener('click', () => setAuthMode(b.dataset.authGo)));
   $('#pwToggle').addEventListener('click', () => {
     const show = authPass.type === 'password';
     authPass.type = show ? 'text' : 'password';
@@ -907,7 +931,7 @@
     return Math.max(1, Math.min(4, s));
   }
   function updateMeter() {
-    $('#pwBar').className = authMode === 'register' && authPass.value ? 's' + strength(authPass.value) : '';
+    $('#pwBar').className = authMode !== 'login' && authPass.value ? 's' + strength(authPass.value) : '';
   }
   authPass.addEventListener('input', updateMeter);
   // clear a field's error as soon as the user edits it
@@ -920,46 +944,88 @@
     if (err && err.matches('[data-err]')) err.textContent = '';
   });
 
-  authForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const username = authUser.value.trim(), password = authPass.value;
+  async function submitAuth() {
+    const email = authEmail.value.trim().toLowerCase(), password = authPass.value;
+    const username = authUser.value.trim().toLowerCase(), displayName = authName.value.trim();
     const errs = {};
-    if (!USER_RE.test(username)) errs.username = 'Use 3–32 letters, numbers, dot, dash or underscore';
+    if (authMode !== 'reset' && !EMAIL_RE.test(email)) errs.email = 'Enter a valid email address';
     if (authMode === 'register') {
-      if (password.length < 10) errs.password = 'Password must be at least 10 characters';
-      else if (password.length > 128) errs.password = 'Password must be at most 128 characters';
-      else if (password.toLowerCase().includes(username.toLowerCase())) errs.password = 'Password must not contain your username';
-    } else if (!password) errs.password = 'Enter your password';
+      if (!USER_RE.test(username)) errs.username = '3–24 characters: letters, numbers and _';
+      else if (RESERVED.has(username)) errs.username = 'That username is reserved';
+      if (!displayName) errs.displayName = 'Enter a display name';
+    }
+    if (authMode === 'login' && !password) errs.password = 'Enter your password';
+    if ((authMode === 'register' || authMode === 'reset') && passwordProblem(password)) errs.password = passwordProblem(password);
     setFieldErrors(authForm, errs);
     $('#authErr').textContent = '';
     if (Object.keys(errs).length) return;
+
+    if (authMode === 'login') {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (!error) { authPass.value = ''; return; } // onAuthStateChange takes it from here
+      if (error.code === 'email_not_confirmed') throw new Error('Please confirm your email first. Check your inbox for the link.');
+      if (error.status === 429) throw new Error(TOO_MANY);
+      throw new Error('Invalid email or password.'); // one message for unknown email and wrong password
+    }
+    if (authMode === 'register') {
+      const check = await api.call('POST', '/api/signup-check', { email, username });
+      if (!check.invited) return setFieldErrors(authForm, { email: 'This email hasn’t been invited. Ask the admin to add you.' });
+      if (check.usernameTaken) return setFieldErrors(authForm, { username: 'That username is taken' });
+      const { data, error } = await sb.auth.signUp({
+        email, password,
+        options: { emailRedirectTo: location.origin + '/', data: { username, display_name: displayName } },
+      });
+      if (error) {
+        if (error.code === 'weak_password') return setFieldErrors(authForm, { password: 'Choose a stronger password' });
+        if (error.status === 429) throw new Error(TOO_MANY);
+        // Same response whether or not the email already has an account (no account enumeration).
+        if (error.code !== 'user_already_exists' && error.code !== 'email_exists') throw new Error(GENERIC);
+      }
+      authPass.value = '';
+      if (!data || !data.session) setAuthMode('login', 'Check your inbox: we sent a link to confirm your email. Then sign in here.');
+      return;
+    }
+    if (authMode === 'forgot') {
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + '/?reset=1' });
+      if (error && error.status === 429) throw new Error(TOO_MANY);
+      setAuthMode('login', 'If that email has an account, a reset link is on its way. Open it on this device.');
+      return;
+    }
+    // reset: we have a recovery session from the emailed link
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) {
+      if (error.code === 'same_password') return setFieldErrors(authForm, { password: 'Choose a different password' });
+      if (error.code === 'weak_password') return setFieldErrors(authForm, { password: 'Choose a stronger password' });
+      throw new Error('Your reset link has expired. Request a new one.');
+    }
+    await sb.auth.signOut({ scope: 'others' });
+    recovering = false;
+    authPass.value = '';
+    const { data } = await sb.auth.getSession();
+    if (data.session) { await signedIn(data.session.user); toast('Password updated. Other devices were signed out.'); }
+  }
+  authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!sb) { $('#authErr').textContent = 'Can’t reach the server. Check your connection.'; return; }
     const btn = $('#authSubmit');
     btn.classList.add('busy');
-    try {
-      const data = await api.call('POST', authMode === 'login' ? '/api/auth/login' : '/api/auth/register', { username, password });
-      authPass.value = '';
-      await signedIn(data);
-    } catch (err) {
-      setFieldErrors(authForm, err.fields);
-      $('#authErr').textContent = err.message;
-    } finally { btn.classList.remove('busy'); }
+    try { await submitAuth(); }
+    catch (err) { setFieldErrors(authForm, err.fields); $('#authErr').textContent = err.message || GENERIC; }
+    finally { btn.classList.remove('busy'); }
   });
 
   /* ================= account ================= */
   const accountSheet = $('#accountSheet');
   function openAccount() {
     closeSheet();
-    $('#accUser').textContent = currentUser || '';
+    $('#accUser').textContent = currentEmail || '';
     ['#pwForm', '#delForm'].forEach(f => { $(f).reset(); setFieldErrors($(f), {}); });
     $('#pwErr').textContent = $('#delErr').textContent = '';
     $$('.acc-section').forEach(d => d.open = false);
-    $('#mustChangeMsg').hidden = !mustChange;
-    if (mustChange) $('#pwForm').closest('details').open = true;
     accountSheet.classList.add('open'); scrim.classList.add('open');
-    if (mustChange) $('#curPass').focus();
   }
   function closeAccount() {
-    if (!accountSheet.classList.contains('open') || mustChange) return;
+    if (!accountSheet.classList.contains('open')) return;
     accountSheet.classList.remove('open');
     if (!sheetOpen()) scrim.classList.remove('open');
   }
@@ -967,59 +1033,70 @@
   scrim.addEventListener('click', closeAccount);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAccount(); });
 
+  // Proves the password (and gives the fresh session Supabase wants before a password change).
+  const reauth = async (password) => !(await sb.auth.signInWithPassword({ email: currentEmail, password })).error;
+
   $('#logoutBtn').addEventListener('click', async () => {
-    try { await api.call('POST', '/api/auth/logout'); } catch {}
+    await sb.auth.signOut({ scope: 'local' }).catch(() => {});
     signedOut();
+  });
+  $('#logoutAllBtn').addEventListener('click', async () => {
+    if (!window.confirm('Sign out of PackScanner and Flashtastic on every device?')) return;
+    const { error } = await sb.auth.signOut({ scope: 'global' });
+    if (error) { toast(GENERIC); return; }
+    signedOut('You were signed out on every device.');
   });
   $('#pwForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const currentPassword = $('#curPass').value, newPassword = $('#newPass').value;
     const errs = {};
     if (!currentPassword) errs.currentPassword = 'Enter your current password';
-    if (newPassword.length < 10) errs.newPassword = 'Password must be at least 10 characters';
+    if (passwordProblem(newPassword)) errs.newPassword = passwordProblem(newPassword);
+    else if (newPassword === currentPassword) errs.newPassword = 'Choose a different password';
     setFieldErrors($('#pwForm'), errs);
     $('#pwErr').textContent = '';
     if (Object.keys(errs).length) return;
-    try {
-      const r = await api.call('POST', '/api/auth/password', { currentPassword, newPassword });
-      api.csrf = r.csrfToken;
-      const wasTemporary = mustChange;
-      mustChange = false;
-      closeAccount();
-      toast('Password updated. Other devices were signed out.');
-      if (wasTemporary) { showTab('scan'); await loadCodes().catch(e => toast(e.message)); }
-    } catch (err) { setFieldErrors($('#pwForm'), err.fields); $('#pwErr').textContent = err.message; }
+    if (!(await reauth(currentPassword))) return setFieldErrors($('#pwForm'), { currentPassword: 'Current password is incorrect' });
+    const { error } = await sb.auth.updateUser({ password: newPassword });
+    if (error) {
+      if (error.code === 'weak_password') return setFieldErrors($('#pwForm'), { newPassword: 'Choose a stronger password' });
+      $('#pwErr').textContent = GENERIC;
+      return;
+    }
+    await sb.auth.signOut({ scope: 'others' }); // kick out every other device that had the old password
+    closeAccount();
+    toast('Password changed. Other devices were signed out.');
   });
   $('#delForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const password = $('#delPass').value;
     if (!password) { $('#delErr').textContent = 'Enter your password'; return; }
-    if (!window.confirm('Delete your account and all saved codes? This cannot be undone.')) return;
+    if (!window.confirm('Delete every code you saved in PackScanner? This cannot be undone.')) return;
+    if (!(await reauth(password))) { $('#delErr').textContent = 'Password is incorrect'; return; }
     try {
-      await api.call('POST', '/api/auth/delete-account', { password });
-      signedOut('Your account was deleted.');
+      const { deleted } = await api.call('DELETE', '/api/codes');
+      codes = []; rerender(); closeAccount();
+      toast(`Deleted ${deleted} code${deleted === 1 ? '' : 's'}`);
     } catch (err) { $('#delErr').textContent = err.message; }
   });
 
   /* ================= session state ================= */
-  let currentUser = null;
-  let mustChange = false; // signed in with a temporary password: the account sheet stays open until it's changed
-  async function signedIn(data) {
-    api.csrf = data.csrfToken;
-    currentUser = data.user.username;
-    mustChange = !!data.user.mustChangePassword;
-    $('#accountName').textContent = currentUser;
+  let currentUserId = null, currentEmail = null;
+  async function signedIn(user) {
+    currentUserId = user.id;
+    currentEmail = user.email;
+    $('#accountName').textContent = (user.user_metadata && user.user_metadata.username) || user.email;
     document.body.className = 'signed-in';
-    if (mustChange) return openAccount(); // before showTab, so the camera prompt waits until they're in
     showTab('scan');
     try { await loadCodes(); } catch (e) { toast(e.message); }
     showMigrateBanner();
     setTimeout(() => getWorker().catch(() => {}), 1200); // warm up the OCR engine
   }
   function signedOut(message) {
+    currentUserId = null; currentEmail = null;
     if (document.body.classList.contains('signed-out')) return;
     document.body.className = 'signed-out';
-    api.csrf = null; currentUser = null; codes = []; mustChange = false;
+    codes = [];
     stopCamera(); closeSheet(); closeAccount();
     $('#crop').classList.remove('open');
     rerender();
@@ -1028,18 +1105,34 @@
   }
   const isSignedIn = () => document.body.classList.contains('signed-in');
 
-  // Hide "Create account" when the server has sign-up turned off.
-  async function applyAuthOptions() {
-    let open = false;
-    try { open = (await api.call('GET', '/api/auth/options')).registration === true; } catch {}
-    $('.seg').hidden = !open;
-    if (!open) setAuthMode('login');
+  function onAuth(event, session) {
+    if (!session) return signedOut();
+    if (recovering) { if (!isSignedIn()) { document.body.className = 'signed-out'; setAuthMode('reset'); } return; }
+    if (session.user.id !== currentUserId) signedIn(session.user);
   }
 
   /* ================= init ================= */
   (async () => {
-    try { await signedIn(await api.call('GET', '/api/auth/me')); }
-    catch { document.body.className = ''; signedOut(); }
-    applyAuthOptions();
+    const params = new URLSearchParams(location.search);
+    recovering = params.has('reset');
+    const linkError = params.get('error_description');
+    try {
+      const cfg = await api.call('GET', '/api/config');
+      sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
+        auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, autoRefreshToken: true },
+      });
+      await sb.auth.getSession(); // finishes the email-link sign-in (?code=...) before we look
+    } catch {
+      document.body.className = ''; signedOut('Can’t reach the server. Check your connection.');
+      return;
+    }
+    if (location.search) history.replaceState(null, '', location.pathname); // drop ?code= / ?reset= from the address bar
+    // Supabase runs callbacks inside its lock; defer so our handler can call back into it.
+    sb.auth.onAuthStateChange((event, session) => setTimeout(() => onAuth(event, session)));
+    const { data } = await sb.auth.getSession();
+    if (!data.session) {
+      document.body.className = '';
+      signedOut(linkError ? 'That link is invalid or has expired. Request a new one.' : (recovering ? 'Your reset link has expired. Request a new one.' : ''));
+    }
   })();
 })();

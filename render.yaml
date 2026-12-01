@@ -1,4 +1,4 @@
-# Render Blueprint: one free web service. The database is hosted on Neon (see README).
+# Render Blueprint: one free web service. Accounts and codes live in Flashtastic's Supabase project (see README).
 services:
   - type: web
     name: packscanner
@@ -18,5 +18,11 @@ services:
         sync: false
       - key: APP_ORIGIN
         sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
       - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_CA_CERT
         sync: false

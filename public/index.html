@@ -14,6 +14,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/styles.css">
 <script src="/vendor/tesseract/tesseract.min.js" defer></script>
+<script src="/vendor/supabase/supabase.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body class="booting">
@@ -48,22 +49,38 @@
       <button type="button" data-auth="login" class="active" role="tab">Sign in</button>
       <button type="button" data-auth="register" role="tab">Create account</button>
     </div>
+    <p class="auth-note" id="authNote" role="status" hidden></p>
     <form id="authForm" novalidate>
-      <label class="field" for="authUser">Username</label>
-      <input class="text-input" id="authUser" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32" required>
-      <p class="field-err" data-err="username"></p>
-      <label class="field" for="authPass">Password</label>
-      <div class="pw-wrap">
-        <input class="text-input" id="authPass" name="password" type="password" autocomplete="current-password" maxlength="128" required>
-        <button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+      <h2 class="auth-title" data-modes="forgot reset" id="authTitle"></h2>
+      <div data-modes="login register forgot">
+        <label class="field" for="authEmail">Email</label>
+        <input class="text-input" id="authEmail" type="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" required>
+        <p class="field-err" data-err="email"></p>
       </div>
-      <p class="field-err" data-err="password"></p>
-      <div class="pw-meter" id="pwMeter" hidden><span id="pwBar"></span></div>
-      <p class="hint" id="pwHint" hidden>At least 10 characters. A short phrase is easy to remember and hard to guess.</p>
+      <div data-modes="register">
+        <label class="field" for="authUser">Username</label>
+        <input class="text-input" id="authUser" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="24" required>
+        <p class="field-err" data-err="username"></p>
+        <label class="field" for="authName">Display name</label>
+        <input class="text-input" id="authName" autocomplete="nickname" maxlength="50" required>
+        <p class="field-err" data-err="displayName"></p>
+      </div>
+      <div data-modes="login register reset">
+        <label class="field" for="authPass" id="authPassLabel">Password</label>
+        <div class="pw-wrap">
+          <input class="text-input" id="authPass" type="password" autocomplete="current-password" maxlength="200" required>
+          <button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false"><svg><use href="#i-eye"/></svg></button>
+        </div>
+        <p class="field-err" data-err="password"></p>
+        <div class="pw-meter" id="pwMeter" hidden><span id="pwBar"></span></div>
+        <p class="hint" id="pwHint" hidden>At least 10 characters, with upper and lower case letters and a number.</p>
+      </div>
       <p class="form-err" id="authErr" role="alert"></p>
       <button class="btn primary block" id="authSubmit" type="submit">Sign in</button>
+      <button type="button" class="link-btn" data-modes="login" data-auth-go="forgot">Forgot password?</button>
+      <button type="button" class="link-btn" data-modes="forgot" data-auth-go="login">Back to sign in</button>
     </form>
-    <p class="auth-foot"><svg><use href="#i-lock"/></svg>Your codes are encrypted and only visible to you.</p>
+    <p class="auth-foot"><svg><use href="#i-lock"/></svg>One account for PackScanner and Flashtastic. Your codes are encrypted and only visible to you.</p>
   </div>
 </main>
 
@@ -178,30 +195,30 @@
   <div class="grab"></div>
   <h2 id="accTitle">Account</h2>
   <p class="lead">Signed in as <b id="accUser"></b></p>
-  <p class="form-err" id="mustChangeMsg" role="alert" hidden>You signed in with a temporary password. Choose your own to continue.</p>
   <button class="btn block" id="logoutBtn"><svg><use href="#i-logout"/></svg>Sign out</button>
+  <button class="btn ghost block" id="logoutAllBtn">Sign out everywhere</button>
   <details class="acc-section">
     <summary>Change password</summary>
     <form id="pwForm" novalidate>
       <label class="field" for="curPass">Current password</label>
-      <input class="text-input" id="curPass" type="password" autocomplete="current-password" maxlength="128" required>
+      <input class="text-input" id="curPass" type="password" autocomplete="current-password" maxlength="200" required>
       <p class="field-err" data-err="currentPassword"></p>
       <label class="field" for="newPass">New password</label>
-      <input class="text-input" id="newPass" type="password" autocomplete="new-password" maxlength="128" required>
+      <input class="text-input" id="newPass" type="password" autocomplete="new-password" maxlength="200" required>
       <p class="field-err" data-err="newPassword"></p>
-      <p class="hint">At least 10 characters. Your other devices will be signed out.</p>
+      <p class="hint">At least 10 characters, with upper and lower case letters and a number. This also changes your Flashtastic password, and signs out your other devices.</p>
       <p class="form-err" id="pwErr" role="alert"></p>
       <button class="btn primary block" type="submit">Update password</button>
     </form>
   </details>
   <details class="acc-section danger">
-    <summary>Delete account</summary>
+    <summary>Delete my PackScanner data</summary>
     <form id="delForm" novalidate>
-      <p class="hint">This permanently deletes your account and every saved code. Export a backup first if you want to keep them.</p>
+      <p class="hint">This permanently deletes every code you saved in PackScanner. Your account and Flashtastic decks stay; delete the account itself in Flashtastic. Export a backup first if you want to keep your codes.</p>
       <label class="field" for="delPass">Password</label>
-      <input class="text-input" id="delPass" type="password" autocomplete="current-password" maxlength="128" required>
+      <input class="text-input" id="delPass" type="password" autocomplete="current-password" maxlength="200" required>
       <p class="form-err" id="delErr" role="alert"></p>
-      <button class="btn danger block" type="submit">Delete my account</button>
+      <button class="btn danger block" type="submit">Delete all my codes</button>
     </form>
   </details>
 </div>

@@ -5,11 +5,11 @@ const config = require('../config');
 const { q } = require('../db');
 const { encrypt, decrypt, codeFingerprint } = require('../crypto');
 const { schemas, validate } = require('../validate');
-const { limits, csrf } = require('../security');
-const { requireAuth, requirePasswordChanged } = require('../sessions');
+const { limits } = require('../security');
+const { requireUser } = require('../auth');
 
 const router = express.Router();
-router.use(requireAuth, requirePasswordChanged, csrf);
+router.use(requireUser);
 
 function toJson(row, userId) {
   return {
@@ -67,6 +67,11 @@ router.patch('/:id', limits.writes, validate(schemas.idParam, 'params'), validat
   const noteEnc = req.body.note !== undefined ? (req.body.note ? encrypt(req.body.note, userId) : null) : (row.note_enc ? Buffer.from(row.note_enc) : null);
   await q.updateCode(id, userId, used, noteEnc);
   res.json({ code: toJson(await q.codeById(id, userId), userId) });
+});
+
+// "Delete all my PackScanner data". The account itself is shared with Flashtastic and is deleted there.
+router.delete('/', limits.writes, async (req, res) => {
+  res.json({ deleted: await q.deleteAllCodes(req.user.id) });
 });
 
 router.delete('/:id', limits.writes, validate(schemas.idParam, 'params'), async (req, res) => {

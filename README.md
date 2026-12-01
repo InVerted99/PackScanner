@@ -1,135 +1,123 @@
 # PackScanner
 
-Scan the printed codes on packs, then save and copy them. Each user has their own account, and codes are stored encrypted on the server.
+Scan the printed codes on packs, then save and copy them. Codes are stored encrypted on the server.
+
+**Accounts are shared with [Flashtastic](https://github.com/InVerted99/flashtastic).** Both apps use the same Supabase project, so people sign up once (email, username, display name, password), confirm their email, and use the same login in both apps. Sign-up is invite-only: you add emails on Flashtastic's **Admin** page, and the same invite list covers both apps. Forgotten passwords are reset by email.
+
+How it fits together:
+- The page signs in with Supabase directly (supabase-js, served from this site).
+- The Express server checks the Supabase access token on every request and stores codes, encrypted with `ENCRYPTION_KEY`, in a `packscanner` schema in the same Supabase database.
+- The server logs in as its own database role, `packscanner_app`, which can only touch PackScanner's table plus two small lookups (see `db/packscanner.sql`). It can't read Flashtastic's decks.
 
 ## Run it on your computer
 
-Requires Node.js 20 or newer.
+Requires Node.js 22.12 or newer and Docker Desktop.
 
-```
-cd PackScanner/app
-npm install
-npm start
-```
+1. Start Flashtastic's local Supabase (in the `flashtastic` folder): `npx supabase start`.
+2. Create PackScanner's table and role in that database, and give the role a password for local use:
+   ```
+   docker exec -i supabase_db_flashtastic psql -U postgres < db/packscanner.sql
+   docker exec -i supabase_db_flashtastic psql -U postgres -c "ALTER ROLE packscanner_app LOGIN PASSWORD 'local-dev-only'"
+   ```
+3. Allow email links to come back to PackScanner: in `flashtastic/supabase/config.toml`, add `"http://localhost:3001/**"` to `additional_redirect_urls`, then `npx supabase stop && npx supabase start`.
+4. Start PackScanner on port 3001 (Flashtastic uses 3000). In PowerShell, in `PackScanner/app`:
+   ```
+   npm install
+   $env:PORT = "3001"
+   $env:SUPABASE_URL = "http://127.0.0.1:54321"
+   $env:SUPABASE_ANON_KEY = "<ANON_KEY from: npx supabase status -o env>"
+   $env:DATABASE_URL = "postgresql://packscanner_app:local-dev-only@127.0.0.1:54322/postgres"
+   npm start
+   ```
+5. Open http://localhost:3001. Use an email that's on the invite list (Flashtastic's Admin page). Confirmation and reset emails arrive in Mailpit at http://127.0.0.1:54324.
 
-Then create your account (website sign-up is off by default):
-```
-npm run create-user -- yourname
-```
-It prints a temporary password. Open http://localhost:3000, and sign in. The app asks you to choose your own password before anything else.
-In development mode the app uses a built-in PostgreSQL (PGlite) stored in `data/pgdata`, plus its own encryption key in `data/`. Stop `npm start` before running `create-user` locally, because the built-in database allows one program at a time. Your laptop webcam works on `localhost`.
+In development the app makes its own encryption key in `data/`. Your laptop webcam works on `localhost`.
 
-Run the security and API tests with `npm test`.
+Run the tests with `npm test`. They don't need Supabase or Docker: they use PGlite (an embedded Postgres) with stand-ins for Supabase's tables, and sign their own test tokens.
 
-## Put it online for free (Render + Neon)
+## Put it online
 
-- **Render** (free web service) runs the app and gives you an https address.
-- **Neon** (free PostgreSQL database) stores accounts and codes. Codes are encrypted before they reach Neon, so Neon can't read them.
+PackScanner runs on **Render** (free web service). Accounts and codes live in **Flashtastic's Supabase project**, so set that up first (see Flashtastic's README; it deploys to Vercel).
 
-Both have free plans (as of my last check; free plans change, so read their pricing pages before you sign up).
-On Render's free plan, the app **goes to sleep after about 15 minutes without visits**. The first visit after that takes 30–60 seconds. Neon's free database also pauses when unused and wakes in about a second.
+On Render's free plan, the app **goes to sleep after about 15 minutes without visits**, and the first visit after that takes 30–60 seconds. A free uptime monitor (for example UptimeRobot) that requests `https://your-address/api/health` every 10 minutes keeps it awake. The health check doesn't touch the database.
 
-### Step 1: Create the database on Neon
-1. Sign up at https://neon.tech (signing in with GitHub or Google is fine).
-2. Create a project named `packscanner`. Pick the region closest to where you'll deploy on Render (for example, US East for Render's Ohio or Virginia regions).
-3. On the project dashboard, click **Connect** and copy the **connection string**. It looks like
-   `postgresql://neondb_owner:XXXX@ep-cool-name-123456.us-east-2.aws.neon.tech/neondb?sslmode=require`
-   This string contains the database password, so treat it like one.
+### Step 1: Prepare the Supabase project
+In the Supabase dashboard of Flashtastic's project:
+1. **SQL Editor:** paste and run `db/packscanner.sql`. Then give the server's role a strong password (use a password generator) and run:
+   ```sql
+   alter role packscanner_app login password 'paste-a-long-random-password';
+   ```
+2. **Authentication → URL Configuration → Redirect URLs:** add `https://packscanner.onrender.com/**` (your Render address), so confirmation and reset emails can come back to PackScanner.
+3. **Authentication → Emails → SMTP Settings:** turn on custom SMTP with Resend (`smtp.resend.com`, port 465, user `resend`, password = a Resend API key) and a sender on your domain, e.g. `no-reply@yourdomain.com`. Supabase's built-in sender only allows a few emails per hour. Verify the domain in Resend first.
+4. **Project Settings → Database → SSL Configuration:** download the CA certificate. The server uses it to verify it's really talking to Supabase.
+5. **Connect** (top of the dashboard): copy the **Session pooler** connection string, and change the user from `postgres.<project-ref>` to `packscanner_app.<project-ref>` and the password to the one from part 1. This is your `DATABASE_URL`. Treat it like a password.
+
+Also confirm that Supabase Auth's password rules match Flashtastic's local config (Authentication → Providers → Email): minimum length 10, and lower and upper case letters plus digits required.
 
 ### Step 2: Make your encryption key
-On your computer, in `PackScanner/app`:
-```
-npm run gen-key
-```
-Copy the output and **save it in a password manager**. If you lose it, your saved codes can't be decrypted.
+On your computer, in `PackScanner/app`, run `npm run gen-key`. Copy the output and **save it in a password manager**. If you lose it, your saved codes can't be decrypted.
 
-### Step 3: Create your account in the Neon database
-Still on your computer, point the app at Neon and create your user. In PowerShell:
-```
-$env:DATABASE_URL = "paste-the-connection-string"
-npm run create-user -- yourname
-```
-Write down the temporary password it prints, then close that PowerShell window so the connection string isn't left in it.
-(Render's free plan has no Shell tab, which is why you do this step from your computer. The tables are created automatically the first time.)
-
-### Step 4: Put the code on GitHub
-1. Create a new **private** repository on GitHub.
-2. Upload the **contents** of the `PackScanner/app` folder, so `package.json` and `render.yaml` sit at the top level.
-   `.gitignore` already leaves out `node_modules/`, `data/` and `public/vendor/`.
-   Never upload your key or connection string. They only go into Render's settings.
-
-### Step 5: Deploy on Render
+### Step 3: Deploy on Render
 1. Sign up at https://render.com and connect your GitHub account.
-2. Choose **New → Blueprint** and pick your repository. Render reads `render.yaml` and sets up a free web service named `packscanner`.
-3. It asks for three values:
-   - `ENCRYPTION_KEY`: the key from step 2
-   - `APP_ORIGIN`: `https://packscanner.onrender.com` (if Render shows a different address after creating the service, update this setting to match exactly)
-   - `DATABASE_URL`: the Neon connection string
-4. Deploy. When it says **Live**, open the address on your phone, and sign in with the temporary password. The app makes you choose your own before continuing.
+2. Choose **New → Blueprint** and pick this repository. Render reads `render.yaml` and sets up a free web service named `packscanner`.
+3. Enter the values it asks for (see the table below).
+4. Check **Settings → Auto-Deploy** says "After CI checks pass", so a push only goes live once GitHub Actions' `npm test` passes.
+5. When it says **Live**, open the address on your phone and sign up with an invited email.
 
-### Step 6: Check that rate limits see your real IP
-Open `https://your-address/api/health`. The `yourIp` value should match your phone's or computer's public IP (search "what is my ip").
-If it shows a different address that stays the same from every device, change the `TRUST_PROXY` setting on Render to `2` and check again.
-
-### Optional: keep it awake
-A free uptime monitor (for example UptimeRobot) can request `https://your-address/api/health` every 10 minutes, which stops the app from sleeping. Render's free plan includes enough hours for one service running all month. The health check doesn't touch the database, so Neon can still pause and save its free hours.
+### Step 4: Check that rate limits see your real IP
+Open `https://your-address/api/health`. The `yourIp` value should match your public IP (search "what is my ip"). If it shows a different address that stays the same from every device, set `TRUST_PROXY` to `2` on Render and check again.
 
 ### All settings (environment variables)
 
 | Variable | Required | Example | What it is |
 |---|---|---|---|
-| `NODE_ENV` | yes | `production` | Turns on secure cookies, HSTS and strict checks (set by `render.yaml`) |
+| `NODE_ENV` | yes | `production` | Turns on HSTS and strict checks (set by `render.yaml`) |
 | `ENCRYPTION_KEY` | yes | output of `npm run gen-key` | Encrypts saved codes. **Back it up.** |
 | `APP_ORIGIN` | yes | `https://packscanner.onrender.com` | The exact public https address of the site |
-| `DATABASE_URL` | yes | `postgresql://…neon.tech/neondb?sslmode=require` | Neon (or any PostgreSQL) connection string. TLS with full certificate checks is always used, except for `localhost`. |
+| `SUPABASE_URL` | yes | `https://abcd1234.supabase.co` | Flashtastic's Supabase project URL |
+| `SUPABASE_ANON_KEY` | yes | `eyJ…` or `sb_publishable_…` | The project's public anon (publishable) key. It's meant to be public. |
+| `DATABASE_URL` | yes | `postgresql://packscanner_app.abcd1234:…@aws-0-….pooler.supabase.com:5432/postgres` | Session pooler string for the `packscanner_app` role (Step 1) |
+| `DATABASE_CA_CERT` | yes | contents of `prod-ca-2021.crt` | Supabase's database CA certificate (PEM). You can paste it on one line with `\n` for line breaks. |
 | `DB_POOL_MAX` | no | `5` | Maximum open database connections |
 | `TRUST_PROXY` | no | `1` (default) | Number of proxies in front of the app, so rate limits see each visitor's real IP |
-| `REGISTRATION` | no | `open` | Leave unset to keep sign-up off (only you). Set to `open` to let anyone create an account. |
-| `MAX_USERS` | no | `1000` | When sign-up is open, it closes after this many accounts |
 | `MAX_CODES_PER_USER` | no | `5000` | Per-account limit |
 | `RATE_LIMIT_SCALE` | no | `1` | Multiplies all rate limits |
 
-The server refuses to start in production if `ENCRYPTION_KEY`, `APP_ORIGIN` or `DATABASE_URL` is missing or invalid, or if it can't reach the database.
+The server refuses to start if a required setting is missing or invalid, or if it can't reach the database or the `packscanner` table doesn't exist yet.
 
 ### Other hosts (Docker)
-The `Dockerfile` runs as a non-root user:
-```
-docker build -t packscanner .
-docker run -d -p 3000:3000 -e ENCRYPTION_KEY=... -e APP_ORIGIN=https://your.domain -e DATABASE_URL=postgresql://... packscanner
-```
-The site must be served over https.
+The `Dockerfile` runs as a non-root user. Pass the same variables with `-e`. The site must be served over https.
 
 ## Day-to-day tasks
 
-Run these on your computer with `DATABASE_URL` set, as in step 3:
-- **Add another person:** `npm run create-user -- theirname`, or set `REGISTRATION=open` on Render to let people sign up themselves.
-- **Forgot a password:** `npm run reset-password -- <username>` prints a temporary password, unlocks the account and signs out all of its devices. They must choose a new password at their next sign-in.
-
-Only these two commands should run against the live database from your computer. Don't run `npm start` with the Neon connection string locally: your computer would use a different encryption key and couldn't read the saved codes.
-
-- **Backups:** use **Export** in the app's Saved tab now and then to keep your own copy. Don't count on the free database plan as your only backup. Keep `ENCRYPTION_KEY` in a password manager; without it, the codes in the database can't be read.
+- **Invite someone:** add their email on Flashtastic's **Admin** page. They can then sign up in either app.
+- **Forgot a password:** they use "Forgot password?" on the sign-in screen. The link works on the device that requested it.
+- **Remove someone:** delete their account in Flashtastic (or Supabase → Authentication → Users). Their PackScanner codes are deleted with it, and their sessions stop working at once.
+- **Backups:** use **Export** in the app's Saved tab now and then. Keep `ENCRYPTION_KEY` in a password manager; without it, the codes in the database can't be read.
 - **Updates:** run `npm audit` and `npm update` now and then, then push to GitHub. GitHub Actions runs `npm test`, and Render redeploys only after the tests pass.
 
 ## What protects it
 
 | Threat | Protection |
 |---|---|
-| Stolen or guessed passwords | scrypt hashing (salted, memory-hard); minimum 10 characters; common passwords and passwords containing the username are rejected |
-| Brute-force logins | 20 failed sign-ins per 15 minutes per IP; each account locks for 15 minutes after 10 wrong passwords; failed logins take the same time whether or not the user exists |
-| Session theft | random 256-bit tokens in `__Host-` cookies that are HttpOnly, Secure and SameSite=Strict; only token hashes are stored; sessions expire after 7 idle days or 30 days total; a new session at every login; a password change signs out all other devices |
-| Cross-site request forgery | Origin header check on every write, a per-session CSRF token in a header, and JSON-only request bodies |
-| Seeing other users' data | every database query is scoped to the signed-in user, and each ciphertext is bound to its owner |
-| Database leak | codes and notes encrypted with AES-256-GCM; duplicate detection uses keyed hashes, never the plain codes |
+| Stolen or guessed passwords | Supabase Auth (bcrypt); Flashtastic's rules: 10+ characters, upper and lower case and a number, common passwords rejected; email confirmation; a password change asks for the current password and signs out other devices |
+| Brute-force logins and email spam | Supabase Auth's rate limits on sign-in, sign-up and reset emails; one error message for unknown email and wrong password |
+| Strangers signing up | invite-only: a database trigger in Flashtastic rejects any email not on the allowlist |
+| Forged or stolen tokens | every API call needs a Supabase access token, checked against Supabase's public signing keys (ES256/RS256 only; issuer, audience and expiry enforced); the token's session must still exist, so sign-out, "sign out everywhere" and account deletion take effect immediately |
+| Cross-site request forgery | the API uses tokens in a header (never cookies), plus an Origin check on every write and JSON-only request bodies |
+| Seeing other users' data | every query is scoped to the signed-in user, and each ciphertext is bound to its owner |
+| Database leak | codes and notes encrypted with AES-256-GCM; duplicate detection uses keyed hashes, never the plain codes; the server's database role can't read Flashtastic's data |
 | SQL injection | prepared statements only |
-| Cross-site scripting (XSS) | a strict Content-Security-Policy (no inline scripts, no third-party scripts); all user text is rendered as plain text |
-| Bad or malicious input | strict schemas on every endpoint (unknown fields, wrong types and wrong lengths are rejected); body size limits of 16 KB (256 KB for imports); invisible and control characters stripped from notes |
-| API abuse and spam | 900 API calls per 15 minutes per IP; 60 code changes per minute per user; 30 sign-up attempts and 5 new accounts per hour per IP; caps on total users and on codes per user |
+| Cross-site scripting (XSS) | a strict Content-Security-Policy (no inline scripts, no third-party scripts; only Supabase is allowed as an extra origin for API calls); all user text is rendered as plain text |
+| Bad or malicious input | strict schemas on every endpoint; body size limits of 16 KB (256 KB for imports); invisible and control characters stripped from notes |
+| API abuse | 900 API calls per 15 minutes per IP; 60 code changes per minute per user; 30 sign-up checks per hour per IP; a cap on codes per user |
 | Clickjacking, sniffing, leaks | `frame-ancestors 'none'`, nosniff, no-referrer, HSTS, Permissions-Policy (camera only) |
 | Error details | internal errors are logged on the server only; users get a generic message |
 
 ### Known limits
 
-- Rate limits are kept in memory. They reset when the server restarts or wakes from sleep, and aren't shared if you run more than one copy. Account lockout after wrong passwords is stored in the database, so it survives restarts.
-- With `REGISTRATION=open`, anyone can sign up. Accounts are isolated from each other, but bots can still sign up within the limits above. Lower `MAX_USERS` if that becomes a problem.
-- There's no email, so password recovery is manual (see above).
+- The sign-in session is kept in the browser's local storage (supabase-js's default), not in an HttpOnly cookie. The strict CSP above is what keeps scripts from reading it.
+- The sign-up check tells people whether an email is invited and whether a username is taken (the same messages Flashtastic shows). It's rate limited, but it does reveal that much.
+- Email links (confirm, reset) must be opened in the same browser that asked for them.
+- PackScanner's rate limits are kept in memory. They reset when the server restarts or wakes from sleep.
 - No software can be guaranteed unbreakable. Keep dependencies updated, and treat any report of a problem seriously.

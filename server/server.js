@@ -4,7 +4,7 @@ const express = require('express');
 const config = require('./config');
 const db = require('./db');
 const security = require('./security');
-const { loadSession } = require('./sessions');
+const { schemas, validate } = require('./validate');
 
 const app = express();
 app.disable('x-powered-by');
@@ -27,8 +27,13 @@ app.use('/api', security.requireJson);
 app.use('/api', (req, res, next) => (req.path === '/codes/import' ? jsonLarge : jsonSmall)(req, res, next));
 // Health check for the host. Shows the caller's own IP so you can confirm rate limits see real addresses.
 app.get('/api/health', (req, res) => res.json({ ok: true, yourIp: req.ip }));
-app.use('/api', loadSession);
-app.use('/api/auth', require('./routes/auth'));
+// Public Supabase settings for the page's sign-in (the anon key is meant to be public).
+app.get('/api/config', (req, res) => res.json({ supabaseUrl: config.supabaseUrl, supabaseAnonKey: config.supabaseAnonKey }));
+// Same pre-check as Flashtastic's sign-up: clear messages for "not invited" and "username taken".
+app.post('/api/signup-check', security.limits.signupCheck, validate(schemas.signupCheck), async (req, res) => {
+  const r = await db.q.signupCheck(req.body.email, req.body.username);
+  res.json({ invited: r.invited, usernameTaken: r.username_taken });
+});
 app.use('/api/codes', require('./routes/codes'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
@@ -47,6 +52,7 @@ app.use((req, res) => res.status(404).type('text').send('Not found'));
 app.use((err, req, res, next) => {
   if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Request is too large' });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed JSON' });
+  if (err.code === '23503') return res.status(401).json({ error: 'Please sign in again' }); // account was deleted mid-request
   if (err.type === 'encoding.unsupported' || err.type === 'charset.unsupported') return res.status(415).json({ error: 'Unsupported encoding' });
   console.error(`[error] ${req.method} ${req.path}:`, err.message);
   res.status(500).json({ error: 'Something went wrong. Please try again.' });
