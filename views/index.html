@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="/styles.css">
 <script src="/vendor/tesseract/tesseract.min.js" defer></script>
 <script src="/vendor/supabase/supabase.js" defer></script>
+<script src="/ocr.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body class="booting">
@@ -105,7 +106,7 @@
         <div class="camera" id="camera">
           <video id="video" playsinline muted autoplay></video>
           <div class="frame" id="frame"><i></i><div class="laser"></div></div>
-          <div class="cam-hint">Line up one code inside the box</div>
+          <div class="cam-hint">Hold one code inside the box. It scans by itself.</div>
           <div class="cam-top">
             <span></span>
             <button class="chip-btn" id="torchBtn" hidden><svg><use href="#i-flash"/></svg>Light</button>

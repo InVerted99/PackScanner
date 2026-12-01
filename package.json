@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node server/server.js",
     "dev": "node server/server.js",
-    "test": "node --no-experimental-require-module --test --test-concurrency=1 test/api.test.js test/ratelimit.test.js",
+    "test": "node --no-experimental-require-module --test --test-concurrency=1 test/api.test.js test/ratelimit.test.js test/ocr.test.js",
     "gen-key": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
     "postinstall": "node scripts/copy-vendor.js"
   },

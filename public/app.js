@@ -103,6 +103,7 @@
       await video.play().catch(() => {});
       empty.hidden = true;
       $('#shutter').disabled = false;
+      lastQuick = ''; autoScanSoon(800);
       const track = stream.getVideoTracks()[0];
       const caps = track.getCapabilities ? track.getCapabilities() : {};
       $('#torchBtn').hidden = !caps.torch;
@@ -123,6 +124,7 @@
     if (!stream) return;
     stream.getTracks().forEach(t => t.stop());
     stream = null; torchOn = false;
+    clearTimeout(autoTimer);
     $('#torchBtn').classList.remove('on');
     $('#shutter').disabled = true;
   }
@@ -159,15 +161,42 @@
     return c;
   }
 
-  $('#shutter').addEventListener('click', () => {
-    const c = captureFrame();
-    if (!c) return toast('Camera is not ready yet');
+  function takeShot(c) {
     if (navigator.vibrate) navigator.vibrate(30);
     openSheet({ image: c.toDataURL('image/jpeg', .85) });
     recognize(c, 'line');
+  }
+  $('#shutter').addEventListener('click', () => {
+    const c = captureFrame();
+    if (!c) return toast('Camera is not ready yet');
+    takeShot(c);
   });
 
+  /* ================= auto-capture ================= */
+  // While the camera runs, quietly read the box; when two reads in a row agree, take the shot as the shutter would.
+  let autoTimer = 0, autoBusy = false, lastQuick = '';
+  const autoReady = () => !!stream && !sheetOpen() && !document.hidden;
+  function autoScanSoon(ms) { clearTimeout(autoTimer); autoTimer = setTimeout(autoScan, ms); }
+  async function autoScan() {
+    if (!autoReady() || autoBusy) return;
+    const c = captureFrame();
+    if (!c) return autoScanSoon(500);
+    autoBusy = true;
+    let code = '', failed = false;
+    try {
+      const worker = await getWorker();
+      await worker.setParameters({ tessedit_pageseg_mode: '7' });
+      const r = await readBest(worker, c, QUICK_VARIANTS, autoReady);
+      if (r && r.score >= 50) code = r.list[0] || '';
+    } catch (e) { failed = true; console.warn(e); }
+    finally { autoBusy = false; }
+    if (!autoReady()) return;
+    if (sameCode(lastQuick, code)) { lastQuick = ''; takeShot(c); }
+    else { lastQuick = code; autoScanSoon(failed ? 5000 : 300); }
+  }
+
   /* ================= OCR ================= */
+  const { boxBlur, filterParts, findLineBoxes, extract, vote, sameCode } = window.PackOCR;
   // Tesseract's legacy engine reads the faint dot-matrix print on packs far better than the default one.
   let workerPromise = null;
   function getWorker() {
@@ -225,75 +254,6 @@
     o.drawImage(c, pad, pad);
     return out;
   }
-  function boxBlur(src, w, h, r) {
-    const tmp = new Float32Array(src.length), out = new Float32Array(src.length), n = r * 2 + 1;
-    for (let y = 0; y < h; y++) {
-      const row = y * w;
-      let s = 0;
-      for (let k = -r; k <= r; k++) s += src[row + Math.min(w - 1, Math.max(0, k))];
-      for (let x = 0; x < w; x++) {
-        tmp[row + x] = s / n;
-        s += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
-      }
-    }
-    for (let x = 0; x < w; x++) {
-      let s = 0;
-      for (let k = -r; k <= r; k++) s += tmp[Math.min(h - 1, Math.max(0, k)) * w + x];
-      for (let y = 0; y < h; y++) {
-        out[y * w + x] = s / n;
-        s += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
-      }
-    }
-    return out;
-  }
-  // Keep only blobs that look like characters. With band=true, also keep only the densest text line.
-  function filterParts(bin, w, h, band) {
-    const lab = new Int32Array(w * h).fill(-1), parts = [], stack = [];
-    for (let p0 = 0; p0 < bin.length; p0++) {
-      if (!bin[p0] || lab[p0] >= 0) continue;
-      const id = parts.length;
-      let x0 = w, y0 = h, x1 = 0, y1 = 0, a = 0;
-      stack.push(p0); lab[p0] = id;
-      while (stack.length) {
-        const p = stack.pop(), x = p % w, y = (p / w) | 0;
-        a++;
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-          const xx = x + dx, yy = y + dy;
-          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
-          const q = yy * w + xx;
-          if (bin[q] && lab[q] < 0) { lab[q] = id; stack.push(q); }
-        }
-      }
-      parts.push({ x0, y0, x1, y1, a, pw: x1 - x0 + 1, ph: y1 - y0 + 1 });
-    }
-    const keep = parts.map(c =>
-      !(c.x0 === 0 || c.y0 === 0 || c.x1 === w - 1 || c.y1 === h - 1) && // touches the edge
-      !(c.pw > w * 0.3 || c.ph > h * 0.7) &&                            // huge
-      !(c.pw > c.ph * 3 && c.pw > h * 0.4));                             // stripe
-    const hs = parts.filter((c, i) => keep[i] && c.ph > h * 0.06).map(c => c.ph).sort((a, b) => a - b);
-    const charH = hs.length ? hs[(hs.length / 2) | 0] : h * 0.3;
-    parts.forEach((c, i) => {
-      if (!keep[i]) return;
-      if (c.ph > charH * 1.8) keep[i] = false;                                           // logo bars
-      else if (c.a > charH * charH * 0.9 && c.a / (c.pw * c.ph) > 0.75) keep[i] = false; // solid blocks
-      else if (c.a < charH * charH * 0.004) keep[i] = false;                             // specks
-    });
-    if (band) {
-      const prof = new Float32Array(h);
-      parts.forEach((c, i) => { if (keep[i]) for (let y = c.y0; y <= c.y1; y++) prof[y] += c.a / c.ph; });
-      let by = 0;
-      for (let y = 0; y < h; y++) if (prof[y] > prof[by]) by = y;
-      parts.forEach((c, i) => { if (keep[i] && (c.y1 < by - charH * 0.9 || c.y0 > by + charH * 0.9)) keep[i] = false; });
-    }
-    const out = new Uint8Array(w * h);
-    for (let p = 0; p < bin.length; p++) if (lab[p] >= 0 && keep[lab[p]]) out[p] = 1;
-    return out;
-  }
-
   // Whole photo: smear ink sideways so each printed line becomes one wide blob,
   // keep blobs shaped like a code, and return their boxes in source pixels.
   function findLines(src) {
@@ -305,68 +265,7 @@
     const d = ctx.getImageData(0, 0, w, h).data;
     let g = new Float32Array(w * h);
     for (let i = 0, p = 0; p < g.length; i += 4, p++) g[p] = Math.max(d[i], d[i + 1], d[i + 2]);
-    g = boxBlur(g, w, h, 1);
-    const local = boxBlur(g, w, h, 12);
-    const ink = new Uint8Array(w * h);
-    for (let p = 0; p < g.length; p++) ink[p] = g[p] < local[p] - 10 ? 1 : 0;
-    // horizontal run-length smoothing: fill short gaps between ink pixels
-    const gap = Math.max(6, Math.round(w / 90));
-    const smear = new Uint8Array(w * h);
-    for (let y = 0; y < h; y++) {
-      let last = -1e9;
-      for (let x = 0; x < w; x++) {
-        const p = y * w + x;
-        if (!ink[p]) continue;
-        if (x - last <= gap) for (let k = last + 1; k <= x; k++) smear[y * w + k] = 1;
-        smear[p] = 1; last = x;
-      }
-    }
-    // close small vertical gaps (dot rows)
-    for (let x = 0; x < w; x++) {
-      let last = -1e9;
-      for (let y = 0; y < h; y++) {
-        if (!smear[y * w + x]) continue;
-        if (y - last <= 3) for (let k = last + 1; k < y; k++) smear[k * w + x] = 1;
-        last = y;
-      }
-    }
-    const lab = new Int32Array(w * h).fill(-1), boxes = [], stack = [];
-    for (let p0 = 0; p0 < smear.length; p0++) {
-      if (!smear[p0] || lab[p0] >= 0) continue;
-      let x0 = w, y0 = h, x1 = 0, y1 = 0, a = 0;
-      stack.push(p0); lab[p0] = boxes.length;
-      while (stack.length) {
-        const p = stack.pop(), x = p % w, y = (p / w) | 0;
-        a += ink[p];
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
-        for (const q of [p - 1, p + 1, p - w, p + w]) {
-          if (q < 0 || q >= smear.length || (q % w === 0 && p % w === w - 1) || (p % w === 0 && q % w === w - 1)) continue;
-          if (smear[q] && lab[q] < 0) { lab[q] = boxes.length; stack.push(q); }
-        }
-      }
-      boxes.push({ x0, y0, x1, y1, ink: a });
-    }
-    const k = 1 / scale;
-    const found = boxes
-      .filter(b => {
-        const bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1, density = b.ink / (bw * bh);
-        return bh >= 8 && bh <= h * 0.06 && bw >= bh * 4 && bw <= bh * 20 && bw < w * 0.9 && density > 0.08 && density < 0.6;
-      })
-      .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
-    // merge pieces of the same line (same row, close together)
-    const merged = [];
-    for (const b of found) {
-      const bh = b.y1 - b.y0 + 1;
-      const m = merged.find(o => {
-        const overlapY = Math.min(o.y1, b.y1) - Math.max(o.y0, b.y0);
-        return overlapY > 0.5 * Math.min(bh, o.y1 - o.y0 + 1) && b.x0 < o.x1 + bh * 3 && b.x1 > o.x0 - bh * 3;
-      });
-      if (m) { m.x0 = Math.min(m.x0, b.x0); m.x1 = Math.max(m.x1, b.x1); m.y0 = Math.min(m.y0, b.y0); m.y1 = Math.max(m.y1, b.y1); }
-      else merged.push({ ...b });
-    }
+    const merged = findLineBoxes(g, w, h), k = 1 / scale;
     return merged
       .map(b => {
         const bh = b.y1 - b.y0 + 1, px = bh * 3, py = bh * 1.2;
@@ -381,38 +280,45 @@
     return c;
   }
 
-  // Turn OCR output into candidate codes: one per text line, spaces removed.
-  function extract(text) {
-    const seen = new Set(), out = [];
-    for (const line of String(text).split(/\n+/)) {
-      const c = clean(line);
-      if (c.length >= 5 && c.length <= 24 && !seen.has(c)) { seen.add(c); out.push(c); }
+  // One code (camera box or a selection): read with several scale/blur/deslant settings, then vote.
+  // targetH = working height of the line crop; blur merges dots into strokes; shear undoes italic print (0 = upright).
+  const LINE_VARIANTS = [
+    { targetH: 110, blur: 3, shear: 0.22 }, { targetH: 140, blur: 3, shear: 0.3 }, { targetH: 110, blur: 3, shear: 0.3 },
+    { targetH: 140, blur: 3, shear: 0.22 }, { targetH: 110, blur: 2, shear: 0.22 }, { targetH: 140, blur: 3, shear: 0 }
+  ];
+  // Auto-capture reads every frame, so it uses only the two strongest settings.
+  const QUICK_VARIANTS = LINE_VARIANTS.slice(0, 2);
+
+  // Readings for one line of text, best (voted) first. onStep(i, n) runs before each pass; returning false cancels (null).
+  async function readLine(worker, src, variants, onStep) {
+    const reads = [];
+    for (let i = 0; i < variants.length; i++) {
+      if (onStep(i, variants.length) === false) return null;
+      const { data } = await worker.recognize(preprocess(src, { ...variants[i], band: true }));
+      const text = extract(data.text).sort((a, b) => b.length - a.length)[0] || '';
+      reads.push({ text, conf: data.confidence });
     }
-    return out;
+    if (onStep(variants.length, variants.length) === false) return null;
+    const best = vote(reads);
+    const others = reads.slice().sort((a, b) => b.conf - a.conf).map(r => r.text);
+    // agreement score: how many readings share the voted length, weighted by their confidence
+    const agree = reads.filter(r => r.text.length === best.length && best.length >= 5);
+    const score = agree.reduce((s, r) => s + r.conf, 0) / reads.length;
+    return { list: [...new Set([best, ...others])].filter(c => c.length >= 5), score };
   }
-  // Combine several readings: pick the most common length, then vote per character (weighted by confidence).
-  function vote(reads) {
-    reads = reads.filter(r => r.text.length >= 5);
-    if (!reads.length) return '';
-    const lens = {};
-    reads.forEach(r => lens[r.text.length] = (lens[r.text.length] || 0) + r.conf + 1);
-    const L = +Object.entries(lens).sort((a, b) => b[1] - a[1])[0][0];
-    const same = reads.filter(r => r.text.length === L);
-    let out = '';
-    for (let i = 0; i < L; i++) {
-      const v = {};
-      same.forEach(r => v[r.text[i]] = (v[r.text[i]] || 0) + r.conf + 1);
-      out += Object.entries(v).sort((a, b) => b[1] - a[1])[0][0];
+  // Zoom in on code-shaped lines: scaling the whole frame shrinks a small code until its dots blur together.
+  // Returns the best-scoring line's readings, or null if cancelled.
+  async function readBest(worker, canvas, variants, onStep) {
+    const lines = findLines(canvas).slice(0, 3);
+    let best = null;
+    for (const src of lines.length ? lines.map(l => cropCanvas(canvas, l)) : [canvas]) {
+      const r = await readLine(worker, src, variants, onStep);
+      if (!r) return null;
+      if (!best || r.score > best.score) best = r;
     }
-    return out;
+    return best;
   }
 
-  // One code (camera box or a selection): read with several scale/deslant settings, then vote.
-  // targetH = working height of the crop; shear undoes italic print (0 = upright fonts).
-  const LINE_VARIANTS = [
-    { targetH: 140, shear: 0.22 }, { targetH: 140, shear: 0.3 }, { targetH: 180, shear: 0.22 },
-    { targetH: 140, shear: 0.15 }, { targetH: 160, shear: 0.26 }, { targetH: 180, shear: 0 }
-  ];
   let scanToken = 0;
   async function recognize(canvas, mode) {
     const token = ++scanToken;
@@ -421,30 +327,16 @@
     try { worker = await getWorker(); }
     catch (e) { return token === scanToken && setStatus(null, e.message || 'OCR engine failed to load.'); }
     if (token !== scanToken) return;
-
-    // Returns readings for one line of text, best (voted) first; null if the scan was cancelled.
-    async function readLine(src, variants, label) {
-      const reads = [];
-      for (let i = 0; i < variants.length; i++) {
-        setStatus(`${label} ${i + 1}/${variants.length}`);
-        const { data } = await worker.recognize(preprocess(src, { ...variants[i], band: true }));
-        if (token !== scanToken) return null;
-        const text = extract(data.text).sort((a, b) => b.length - a.length)[0] || '';
-        reads.push({ text, conf: data.confidence });
-      }
-      const best = vote(reads);
-      const others = reads.slice().sort((a, b) => b.conf - a.conf).map(r => r.text);
-      // agreement score: how many readings share the voted length, weighted by their confidence
-      const agree = reads.filter(r => r.text.length === best.length && best.length >= 5);
-      const score = agree.reduce((s, r) => s + r.conf, 0) / reads.length;
-      return { list: [...new Set([best, ...others])].filter(c => c.length >= 5), score };
-    }
+    const live = (label) => (i, n) => {
+      if (token !== scanToken) return false;
+      if (i < n) setStatus(`${label} ${i + 1}/${n}`);
+    };
 
     let cands = [];
     try {
       await worker.setParameters({ tessedit_pageseg_mode: '7' });
       if (mode === 'line') {
-        const r = await readLine(canvas, LINE_VARIANTS, 'Reading code…');
+        const r = await readBest(worker, canvas, LINE_VARIANTS, live('Reading code…'));
         if (!r) return;
         cands = r.list.slice(0, 4);
       } else {
@@ -452,7 +344,7 @@
         await new Promise(r => setTimeout(r, 30)); // let the status paint
         const lines = findLines(canvas).slice(0, 16);
         for (let i = 0; i < lines.length; i++) {
-          const r = await readLine(cropCanvas(canvas, lines[i]), LINE_VARIANTS, `Reading line ${i + 1} of ${lines.length}…`);
+          const r = await readLine(worker, cropCanvas(canvas, lines[i]), LINE_VARIANTS, live(`Reading line ${i + 1} of ${lines.length}…`));
           if (!r) return;
           if (r.list[0] && r.list[0].length >= 6 && r.score >= 35) cands.push(r.list[0]);
         }
