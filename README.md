@@ -11,7 +11,7 @@ How it fits together:
 
 ## Run it on your computer
 
-Requires Node.js 22.12 or newer and Docker Desktop.
+Requires Node.js 22 and Docker Desktop.
 
 1. Start Flashtastic's local Supabase (in the `flashtastic` folder): `npx supabase start`.
 2. Create PackScanner's table and role in that database, and give the role a password for local use:

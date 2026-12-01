@@ -6,12 +6,12 @@
   "main": "server/server.js",
   "type": "commonjs",
   "engines": {
-    "node": ">=22.12.0"
+    "node": "22.x"
   },
   "scripts": {
     "start": "node server/server.js",
     "dev": "node server/server.js",
-    "test": "node --test --test-concurrency=1 test/api.test.js test/ratelimit.test.js",
+    "test": "node --no-experimental-require-module --test --test-concurrency=1 test/api.test.js test/ratelimit.test.js",
     "gen-key": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
     "postinstall": "node scripts/copy-vendor.js"
   },
@@ -21,7 +21,7 @@
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0",
-    "jose": "^6.2.19",
+    "jose": "^5.10.0",
     "pg": "^8.23.1",
     "tesseract.js": "^5.1.1",
     "tesseract.js-core": "^5.1.1",
