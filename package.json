@@ -1,0 +1,33 @@
+{
+  "name": "packscanner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Scan, store and copy pack codes, with user accounts.",
+  "main": "server/server.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node server/server.js",
+    "test": "node --test --test-concurrency=1 test/api.test.js test/ratelimit.test.js test/closed.test.js",
+    "gen-key": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
+    "create-user": "node scripts/create-user.js",
+    "reset-password": "node scripts/reset-password.js",
+    "postinstall": "node scripts/copy-vendor.js"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "pg": "^8.23.1",
+    "tesseract.js": "^5.1.1",
+    "tesseract.js-core": "^5.1.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.11"
+  }
+}

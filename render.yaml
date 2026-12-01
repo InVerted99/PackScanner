@@ -1,0 +1,21 @@
+# Render Blueprint: one free web service. The database is hosted on Neon (see README).
+services:
+  - type: web
+    name: packscanner
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Secrets: Render asks for these when you create the Blueprint.
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: APP_ORIGIN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
